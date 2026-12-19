@@ -1100,6 +1100,77 @@ function mbar() {
     <button class="mpill add" onclick="openMem()">${ic("plus", 13, 2.3)} Member</button>
   </div>`;
 }
+function divFYCard() {
+  const allDivs = (S.cf || []).filter(c => c && c.type === "dividend" && +c.amt > 0 && c.d);
+  if (!allDivs.length) return "";
+  const getMemId = c => {
+    if (c.mem) return +c.mem;
+    if (c.hid) {
+      const h = S.holds.find(x => x.id == c.hid);
+      if (h) return +accMem(h.acc) || 0;
+    }
+    return 0;
+  };
+  const scoped = view === "all" ? allDivs : allDivs.filter(c => getMemId(c) == view);
+  if (!scoped.length) return "";
+
+  const fyMap = {};
+  scoped.forEach(c => {
+    const [yy, mm] = String(c.d).slice(0, 7).split("-").map(Number);
+    if (!yy || !mm) return;
+    const fyY = mm >= 4 ? yy : yy - 1;
+    const lbl = `FY ${fyY}-${String(fyY + 1).slice(-2)}`;
+    if (!fyMap[lbl]) fyMap[lbl] = { lbl, fyY, total: 0, cnt: 0, byMem: {} };
+    const mid = getMemId(c);
+    fyMap[lbl].total += +c.amt || 0;
+    fyMap[lbl].cnt += 1;
+    fyMap[lbl].byMem[mid] = (fyMap[lbl].byMem[mid] || 0) + (+c.amt || 0);
+  });
+  const fys = Object.values(fyMap).sort((a, b) => b.fyY - a.fyY);
+  if (!fys.length) return "";
+  const grandTotal = fys.reduce((s, f) => s + f.total, 0);
+
+  if (view !== "all") {
+    return `<div class="sec-h"><h2>Dividends (FY Summary)</h2><span class="sub num">Total ${fc(grandTotal)}</span></div>
+    <div class="card" style="padding:10px 12px">
+      ${fys.map(f => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px">
+        <span><b>${f.lbl}</b> <span class="sub">(${f.cnt} ${f.cnt === 1 ? "payout" : "payouts"})</span></span>
+        <b class="num" style="color:var(--ok)">${fm(f.total)}</b>
+      </div>`).join("")}
+      <div class="row" style="padding-top:8px;font-size:12.5px"><b>All-Time Total</b><b class="num" style="color:var(--ok)">${fm(grandTotal)}</b></div>
+    </div>`;
+  }
+
+  // Family table: FY | Member cols... | Total
+  const memIds = S.mems.filter(m => scoped.some(c => getMemId(c) == m.id));
+  const memTotals = {};
+  memIds.forEach(m => { memTotals[m.id] = fys.reduce((s, f) => s + (f.byMem[m.id] || 0), 0); });
+  return `<div class="sec-h"><h2>Dividends (FY Summary)</h2><button class="link-btn" onclick="syncDividends()">Sync ${ic("chev", 14)}</button></div>
+  <div style="border:1px solid var(--line);border-radius:14px;overflow-x:auto;background:var(--surface)">
+    <table style="width:100%;border-collapse:collapse;font-size:11.5px;text-align:right">
+      <thead style="background:var(--surface-2);color:var(--muted);font-size:10px">
+        <tr>
+          <th style="text-align:left;padding:7px 8px">FY (Apr–Mar)</th>
+          ${memIds.map(m => `<th style="padding:7px 6px;white-space:nowrap">${esc(m.name)}</th>`).join("")}
+          <th style="padding:7px 8px">Family</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${fys.map(f => `<tr style="border-top:1px solid var(--line)">
+          <td style="text-align:left;padding:7px 8px;white-space:nowrap"><b>${f.lbl}</b><div style="font-size:9.5px;color:var(--muted)">${f.cnt} ${f.cnt === 1 ? "payout" : "payouts"}</div></td>
+          ${memIds.map(m => `<td style="padding:7px 6px" class="num">${f.byMem[m.id] ? fc(f.byMem[m.id]) : "—"}</td>`).join("")}
+          <td style="padding:7px 8px" class="num"><b style="color:var(--ok)">${fc(f.total)}</b></td>
+        </tr>`).join("")}
+        <tr style="border-top:2px solid var(--line);background:var(--surface-2);font-weight:700">
+          <td style="text-align:left;padding:7px 8px">All-Time</td>
+          ${memIds.map(m => `<td style="padding:7px 6px" class="num">${memTotals[m.id] ? fc(memTotals[m.id]) : "—"}</td>`).join("")}
+          <td style="padding:7px 8px" class="num" style="color:var(--ok)">${fc(grandTotal)}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>`;
+}
+
 function memberSplitCard() {
   if (view !== "all" || S.mems.length < 2) return "";
   const rows = S.mems.map(m => ({ m, v: memNW(m) })).sort((a, b) => b.v - a.v);
@@ -1699,6 +1770,7 @@ function vIns() {
   return `${mbar()}${switcher}
   <div class="sec-h" style="margin-top:2px"><h2>Actionable Insights</h2></div>
   <div class="card">${insights().map(insRow).join("") || `<div class="sub">Add holdings to unlock insights.</div>`}</div>
+  ${divFYCard()}
   ${ta > 0 ? `<div class="sec-h"><h2>Allocation & Rebalancing</h2><button class="link-btn" onclick="openTargets()">Set targets ${ic("chev", 14)}</button></div>
   <div class="card"><div class="row" style="align-items:center;gap:16px;flex-wrap:wrap">
     ${donutSVG(al, 128, 18, hide ? "••••" : fc(ta), "Assets")}
