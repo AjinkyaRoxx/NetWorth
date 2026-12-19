@@ -1286,17 +1286,21 @@ function vAssetsOnly() {
       <div class="li-r"><b class="num">${fm(v)}</b>${hasGain ? `<span class="sub num" style="color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(gPct)}</span>` : ""}</div>
     </div>`;
   };
+  const SEC_ORDER = ["stock", "mf", "goldetf", "sgb", "crypto", "bank", "fd", "epf", "ppf", "ssy", "nps", "gold", "re", "cash"];
+  const SEC_LABEL = { stock: "Stocks", mf: "Mutual Funds", goldetf: "Gold ETFs", sgb: "SGBs", crypto: "Crypto", bank: "Bank", fd: "Fixed Deposits", epf: "EPF", ppf: "PPF", ssy: "SSY", nps: "NPS", gold: "Physical Gold", re: "Real Estate", cash: "Cash" };
+  const secHdr = (t, cnt, sumVal) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;margin-top:8px;border-radius:8px;background:var(--surface-2);font-size:10.5px;font-weight:700;color:var(--muted);letter-spacing:.02em"><span>${(SEC_LABEL[t] || (TYPES[t] && TYPES[t].label) || t).toUpperCase()} · ${cnt}</span><span class="num" style="color:var(--ink)">${fc(sumVal)}</span></div>`;
   let famCard = "";
   if (view === "all") {
     const groups = buildFamGroups(matchH);
-    const gList = groups.sort((a, b) => aSort === "name" ? a.name.localeCompare(b.name) : aSort === "gain" ? (b.pnlPct - a.pnlPct) : (b.curVal - a.curVal));
-    if (gList.length) {
-      famCard = `<div class="card" style="margin-top:12px;padding:10px 12px">
-        <div class="row" style="margin-bottom:4px">
-          <b style="font-size:12.5px">Family Consolidated (${gList.length})</b>
-          <span class="sub" style="font-size:10.5px">Tap for split</span>
-        </div>
-        ${gList.map(g => {
+    const gSort = (a, b) => aSort === "name" ? a.name.localeCompare(b.name) : aSort === "gain" ? (b.pnlPct - a.pnlPct) : (b.curVal - a.curVal);
+    if (groups.length) {
+      const byType = {};
+      groups.forEach(g => { (byType[g.type] = byType[g.type] || []).push(g); });
+      const orderedTypes = [...SEC_ORDER.filter(t => byType[t]), ...Object.keys(byType).filter(t => !SEC_ORDER.includes(t))];
+      const sectionsHtml = orderedTypes.map(t => {
+        const list = byType[t].sort(gSort);
+        const sVal = list.reduce((s, g) => s + g.curVal, 0);
+        return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal) : "") + list.map(g => {
           const memCnt = new Set(g.items.map(it => accMem(it.acc))).size;
           return `<div class="li" style="padding:7px 0;gap:6px" onclick="openFamHold('${escAttr(g.key)}')">
             <div class="li-m" style="min-width:0">
@@ -1310,21 +1314,36 @@ function vAssetsOnly() {
               </div>
             </div>
           </div>`;
-        }).join("")}
+        }).join("");
+      }).join("");
+      famCard = `<div class="card" style="margin-top:12px;padding:10px 12px">
+        <div class="row" style="margin-bottom:2px">
+          <b style="font-size:12.5px">Family Consolidated (${groups.length})</b>
+          <span class="sub" style="font-size:10.5px">Tap for split</span>
+        </div>
+        ${sectionsHtml}
       </div>`;
     }
   }
   const cards = famCard + VA().map(a => {
-    const hs = S.holds.filter(h => h.acc == a.id && matchH(h)).sort(sortFn);
+    const hs = S.holds.filter(h => h.acc == a.id && matchH(h));
     if (!hs.length) return "";
     const tv = hs.reduce((s, h) => s + cur(h), 0);
     const owner = view === "all" ? S.mems.find(m => m.id == a.mem) : null;
+    const byType = {};
+    hs.forEach(h => { (byType[h.type] = byType[h.type] || []).push(h); });
+    const orderedTypes = [...SEC_ORDER.filter(t => byType[t]), ...Object.keys(byType).filter(t => !SEC_ORDER.includes(t))];
+    const innerHtml = orderedTypes.map(t => {
+      const list = byType[t].sort(sortFn);
+      const sVal = list.reduce((s, h) => s + cur(h), 0);
+      return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal) : "") + list.map(holdRow).join("");
+    }).join("");
     return `<div class="card" style="margin-top:12px">
-      <div class="row" style="cursor:pointer;margin-bottom:8px" onclick="openAcc(${a.id})">
+      <div class="row" style="cursor:pointer;margin-bottom:6px" onclick="openAcc(${a.id})">
         <div class="row-start"><span style="font-size:19px">${esc(a.icon || "🏦")}</span><b>${esc(a.name)}</b>${owner ? `<span class="badge soft">${esc(owner.name)}</span>` : ""}</div>
         <div class="row-start"><b class="num">${fm(tv)}</b><span style="color:var(--muted)">${ic("chev", 14)}</span></div>
       </div>
-      ${hs.map(holdRow).join("")}
+      ${innerHtml}
     </div>`;
   }).join("");
 
