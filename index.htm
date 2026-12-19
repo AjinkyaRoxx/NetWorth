@@ -3379,22 +3379,43 @@ function openCSVImport(sub = "eq") {
 }
 
 function onTradeCSVFile(inp) {
-  const file = inp.files && inp.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const parsed = dr.sub === "mf" ? parseZerodhaMFCSV(reader.result, file.name)
-      : dr.sub === "fo" ? parseZerodhaFOCSV(reader.result, file.name)
-      : parseZerodhaTradeCSV(reader.result, file.name);
-    if (parsed.error) { dr.err = parsed.error; dr.rows = []; render(); return; }
-    dr.err = ""; dr.fileName = file.name; dr.rows = parsed.rows; dr.detectedCode = parsed.detectedCode;
-    if (parsed.detectedCode) {
-      const match = S.accs.find(a => (a.tradeCode || "").toUpperCase() === parsed.detectedCode.toUpperCase());
+  const files = inp.files ? Array.from(inp.files) : [];
+  if (!files.length) return;
+  const readOne = file => new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = dr.sub === "mf" ? parseZerodhaMFCSV(reader.result, file.name)
+        : dr.sub === "fo" ? parseZerodhaFOCSV(reader.result, file.name)
+        : parseZerodhaTradeCSV(reader.result, file.name);
+      resolve({ name: file.name, parsed });
+    };
+    reader.onerror = () => resolve({ name: file.name, parsed: { error: "Could not read file" } });
+    reader.readAsText(file);
+  });
+  Promise.all(files.map(readOne)).then(results => {
+    const allRows = [], errs = [], codes = new Set();
+    let okFiles = 0;
+    results.forEach(({ name, parsed }) => {
+      if (parsed.error) { errs.push(name + ": " + parsed.error); return; }
+      okFiles++;
+      if (parsed.detectedCode) codes.add(parsed.detectedCode);
+      (parsed.rows || []).forEach(r => allRows.push(r));
+    });
+    const codeArr = Array.from(codes);
+    if (codeArr.length > 1) {
+      errs.push("Multiple trade codes detected (" + codeArr.join(", ") + ") — upload one person's account at a time.");
+    }
+    dr.rows = allRows;
+    dr.fileCount = okFiles;
+    dr.fileName = files.length === 1 ? files[0].name : (okFiles + " files");
+    dr.detectedCode = codeArr.length === 1 ? codeArr[0] : "";
+    dr.err = errs.join(" | ");
+    if (dr.detectedCode) {
+      const match = S.accs.find(a => (a.tradeCode || "").toUpperCase() === dr.detectedCode.toUpperCase());
       if (match) dr.accId = match.id;
     }
     render();
-  };
-  reader.readAsText(file);
+  });
 }
 
 function commitTradeCSV() {
@@ -3487,7 +3508,7 @@ function vCSVImport() {
   const uniqueCnt = dr.rows && dr.rows.length ? [...new Set(dr.rows.map(r => r.symbol || r.fundName))].length : 0;
   return sheetWrap("Import Zerodha Tradebook CSV", tabs +
     "<div class=\"muted-box\" style=\"margin-bottom:10px;font-size:11.5px\">" + desc + "</div>" +
-    "<label>Upload " + (sub === "mf" ? "MF" : sub === "fo" ? "F&amp;O" : "Equity") + " CSV</label><input type=\"file\" accept=\".csv,text/csv\" onchange=\"onTradeCSVFile(this)\">" +
+    "<label>Upload " + (sub === "mf" ? "MF" : sub === "fo" ? "F&amp;O" : "Equity") + " CSV(s) — select multiple</label><input type=\"file\" accept=\".csv,text/csv\" multiple onchange=\"onTradeCSVFile(this)\">" +
     (dr.err ? "<div class=\"muted-box\" style=\"margin-top:8px;color:var(--bad)\">" + esc(dr.err) + "</div>" : "") +
     (dr.detectedCode ? "<div class=\"muted-box\" style=\"margin-top:8px;background:#f0fdf4;color:var(--ok);font-size:11.5px\">Detected trade code: <b>" + esc(dr.detectedCode) + "</b>" + (matched ? " → matched <b>" + esc(matched.name) + "</b>" : " (pick account below to link)") + "</div>" : "") +
     "<label style=\"margin-top:10px\">Assign to Member / Account</label><select onchange=\"dr.accId=+this.value;render()\">" + (accOpts || "<option value=\"0\">No accounts yet</option>") + "</select>" +
