@@ -1091,7 +1091,7 @@ function render() {
   ).join("");
   const viewFn = { home: vHome, wealth: vWealth, upd: vUpd, cf: vCF, ins: vIns, set: vSet }[tab] || vHome;
   $("#app").innerHTML = viewFn();
-  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : "";
+  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : sheet === "famhold" ? vFamHold() : "";
 }
 function mbar() {
   return `<div class="mbar">
@@ -1262,21 +1262,51 @@ function vAssetsOnly() {
     const T = TYPES[h.type], v = cur(h);
     const hasGain = h.cost > 0 && !["ppf", "ssy", "epf"].includes(h.type);
     const gPct = hasGain ? (v - h.cost) / h.cost * 100 : 0;
+    const m = ["stock", "goldetf", "mf"].includes(h.type) ? holdUnitMetrics(h) : null;
     return `<div class="li" onclick="openHold(${h.id})">
       <div class="li-ic" style="background:${T.bg}">${ic(T.icon, 17)}</div>
-      <div class="li-m"><b>${esc(h.name)}</b><div class="sub">${holdSubtitle(h)}</div>
+      <div class="li-m"><b>${esc(h.name)}</b>
+        ${m ? `<div class="sub num">${m.qty > 0 ? `${fmtQty(m.qty)} ${m.unitLbl}` : "—"} · LTP <b>${m.ltp > 0 ? fmP(m.ltp) : "—"}</b> · Avg <b>${m.avgBuy > 0 ? fmP(m.avgBuy) : "—"}</b></div>
+        <div class="sub num" style="margin-top:1px">Inv ${fc(m.cost)} · Cur ${fc(m.curVal)}</div>`
+        : `<div class="sub">${holdSubtitle(h)}</div>`}
         <div class="bar" style="height:4px;margin-top:5px;max-width:120px"><i style="width:${Math.max(3, Math.min(100, v / ta * 100))}%;background:${T.color}"></i></div>
       </div>
       <div class="li-r"><b class="num">${fm(v)}</b>${hasGain ? `<span class="sub num" style="color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(gPct)}</span>` : ""}</div>
     </div>`;
   };
-  const cards = VA().map(a => {
+  let famCard = "";
+  if (view === "all") {
+    const groups = buildFamGroups(matchH);
+    const gList = groups.sort((a, b) => aSort === "name" ? a.name.localeCompare(b.name) : aSort === "gain" ? (b.pnlPct - a.pnlPct) : (b.curVal - a.curVal));
+    if (gList.length) {
+      famCard = `<div class="card" style="margin-top:12px">
+        <div class="row" style="margin-bottom:8px">
+          <div class="row-start"><span style="font-size:17px">👨‍👩‍👧‍👦</span><b>Family Consolidated (${gList.length})</b></div>
+          <span class="sub">Tap to split</span>
+        </div>
+        ${gList.map(g => {
+          const T = TYPES[g.type] || TYPES.stock;
+          const memCnt = new Set(g.items.map(it => accMem(it.acc))).size;
+          return `<div class="li" onclick="openFamHold('${escAttr(g.key)}')">
+            <div class="li-ic" style="background:${T.bg}">${ic(T.icon, 17)}</div>
+            <div class="li-m"><b>${esc(g.name)}</b> <span class="badge soft">${memCnt} ${memCnt === 1 ? "member" : "members"}</span>
+              <div class="sub num">${fmtQty(g.qty)} ${g.unitLbl} · LTP <b>${g.ltp > 0 ? fmP(g.ltp) : "—"}</b> · Avg <b>${g.avgBuy > 0 ? fmP(g.avgBuy) : "—"}</b></div>
+              <div class="sub num" style="margin-top:1px">Inv ${fc(g.cost)} · Cur ${fc(g.curVal)}</div>
+            </div>
+            <div class="li-r"><b class="num">${fm(g.curVal)}</b>${g.cost > 0 ? `<span class="sub num" style="color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(g.pnlPct)}</span>` : ""}</div>
+          </div>`;
+        }).join("")}
+      </div>`;
+    }
+  }
+  const cards = famCard + VA().map(a => {
     const hs = S.holds.filter(h => h.acc == a.id && matchH(h)).sort(sortFn);
     if (!hs.length) return "";
     const tv = hs.reduce((s, h) => s + cur(h), 0);
+    const owner = view === "all" ? S.mems.find(m => m.id == a.mem) : null;
     return `<div class="card" style="margin-top:12px">
       <div class="row" style="cursor:pointer;margin-bottom:8px" onclick="openAcc(${a.id})">
-        <div class="row-start"><span style="font-size:19px">${esc(a.icon || "🏦")}</span><b>${esc(a.name)}</b></div>
+        <div class="row-start"><span style="font-size:19px">${esc(a.icon || "🏦")}</span><b>${esc(a.name)}</b>${owner ? `<span class="badge soft">${esc(owner.name)}</span>` : ""}</div>
         <div class="row-start"><b class="num">${fm(tv)}</b><span style="color:var(--muted)">${ic("chev", 14)}</span></div>
       </div>
       ${hs.map(holdRow).join("")}
@@ -2640,6 +2670,149 @@ function vLoanDet() {
         </div>
       </div>`).join("")}
     </div>`);
+}
+
+// ---------- Family Consolidated Stocks / ETFs / MFs ----------
+const fmtQty = q => {
+  const n = +q || 0;
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+};
+const fmP = p => {
+  const n = +p || 0;
+  if (!isFinite(n) || n <= 0) return "—";
+  return S.cur + n.toLocaleString("en-IN", { minimumFractionDigits: n < 100 ? 2 : 0, maximumFractionDigits: 2 });
+};
+const escAttr = s => String(s || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+function holdUnitMetrics(h) {
+  const qty = +h.units || 0;
+  const curVal = cur(h);
+  const cost = +h.cost || 0;
+  let ltp = 0;
+  if ((h.type === "stock" || h.type === "goldetf") && h.ticker && STOCKS[h.ticker.toUpperCase()]) {
+    ltp = +STOCKS[h.ticker.toUpperCase()].price || 0;
+  } else if (h.type === "mf" && h.mfCode && MFNAVS[h.mfCode]) {
+    ltp = +MFNAVS[h.mfCode].nav || 0;
+  } else if (qty > 0 && curVal > 0) {
+    ltp = curVal / qty;
+  }
+  const avgBuy = qty > 0 && cost > 0 ? cost / qty : 0;
+  const pnl = cost > 0 ? curVal - cost : 0;
+  const pnlPct = cost > 0 ? pnl / cost * 100 : 0;
+  const unitLbl = h.type === "stock" ? "sh" : "u";
+  return { qty, curVal, cost, ltp, avgBuy, pnl, pnlPct, unitLbl };
+}
+function famGroupKey(h) {
+  if (h.type === "stock" || h.type === "goldetf") {
+    const code = (h.ticker || "").trim().toUpperCase();
+    return h.type + "|" + (code || (h.name || "").trim().toLowerCase());
+  }
+  if (h.type === "mf") {
+    const code = (h.mfCode || "").trim();
+    return "mf|" + (code || (h.name || "").trim().toLowerCase());
+  }
+  return null;
+}
+function buildFamGroups(filterFn) {
+  const map = {};
+  S.holds.forEach(h => {
+    const key = famGroupKey(h);
+    if (!key) return;
+    if (filterFn && !filterFn(h)) return;
+    const m = holdUnitMetrics(h);
+    if (!map[key]) {
+      map[key] = {
+        key, type: h.type, name: h.name,
+        ticker: (h.ticker || "").trim().toUpperCase(),
+        mfCode: (h.mfCode || "").trim(),
+        unitLbl: m.unitLbl, qty: 0, cost: 0, curVal: 0, ltp: 0, items: []
+      };
+    }
+    const g = map[key];
+    g.qty += m.qty;
+    g.cost += m.cost;
+    g.curVal += m.curVal;
+    if (m.ltp > 0) g.ltp = m.ltp;
+    g.items.push(h);
+  });
+  return Object.values(map).map(g => {
+    if (!g.ltp && g.qty > 0 && g.curVal > 0) g.ltp = g.curVal / g.qty;
+    g.avgBuy = g.qty > 0 && g.cost > 0 ? g.cost / g.qty : 0;
+    g.pnl = g.cost > 0 ? g.curVal - g.cost : 0;
+    g.pnlPct = g.cost > 0 ? g.pnl / g.cost * 100 : 0;
+    return g;
+  });
+}
+function openFamHold(key) {
+  dr = { famKey: key };
+  sheet = "famhold"; render();
+}
+function vFamHold() {
+  const g = buildFamGroups().find(x => x.key === dr.famKey);
+  if (!g) return sheetWrap("Holding Breakdown", `<div class="sub">No holdings found.</div>`);
+  const T = TYPES[g.type] || TYPES.stock;
+  const barColors = ["#2d9f89", "#4f8df7", "#f59e0b", "#a855f7", "#ef4444", "#06b6d4"];
+  // Aggregate by member for the proportional bar
+  const memMap = {};
+  g.items.forEach(h => {
+    const mid = accMem(h.acc) || 0;
+    const mem = S.mems.find(x => x.id == mid) || { id: mid, name: "Member", icon: "🙂" };
+    const m = holdUnitMetrics(h);
+    if (!memMap[mid]) memMap[mid] = { mem, qty: 0, cost: 0, curVal: 0 };
+    memMap[mid].qty += m.qty;
+    memMap[mid].cost += m.cost;
+    memMap[mid].curVal += m.curVal;
+  });
+  const memList = Object.values(memMap).sort((a, b) => (b.qty - a.qty) || (b.curVal - a.curVal));
+  const denom = g.qty > 0 ? g.qty : (g.curVal || 1);
+  const itemRows = g.items.slice().sort((a, b) => ((+b.units || 0) - (+a.units || 0)) || (cur(b) - cur(a))).map(h => {
+    const acc = S.accs.find(a => a.id == h.acc);
+    const mem = acc ? S.mems.find(x => x.id == acc.mem) : null;
+    const m = holdUnitMetrics(h);
+    const sharePct = g.qty > 0 ? (m.qty / g.qty * 100) : (g.curVal > 0 ? m.curVal / g.curVal * 100 : 0);
+    return `<div class="li" onclick="openHold(${h.id})">
+      <div class="li-ic" style="background:var(--surface-2);font-size:17px">${esc(mem ? mem.icon : "🙂")}</div>
+      <div class="li-m">
+        <b>${esc(mem ? mem.name : "Member")}</b> <span class="badge soft">${sharePct.toFixed(1)}%</span>
+        <div class="sub">${esc(acc ? acc.name : "—")}</div>
+        <div class="sub num" style="margin-top:2px"><b>${fmtQty(m.qty)} ${m.unitLbl}</b> · LTP ${m.ltp > 0 ? fmP(m.ltp) : "—"} · Avg ${m.avgBuy > 0 ? fmP(m.avgBuy) : "—"}</div>
+        <div class="sub num">Inv ${fm(m.cost)} · Cur ${fm(m.curVal)}</div>
+      </div>
+      <div class="li-r">
+        <b class="num">${fm(m.curVal)}</b>
+        ${m.cost > 0 ? `<span class="sub num" style="color:${m.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(m.pnlPct)}</span>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+
+  return sheetWrap(esc(g.name), `
+    <div class="card" style="background:#f7faff;border-color:rgba(79,141,247,.2)">
+      <div class="row">
+        <div>
+          <span class="badge soft">${T.label}${g.ticker ? " · " + esc(g.ticker) : (g.mfCode ? " · AMFI " + esc(g.mfCode) : "")}</span>
+          <div class="kpi-label" style="margin-top:6px">Family Total (${fmtQty(g.qty)} ${g.unitLbl})</div>
+        </div>
+        <div class="li-r">
+          <b class="num" style="font-size:20px">${fm(g.curVal)}</b>
+          ${g.cost > 0 ? `<div class="sub num" style="color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:700">${g.pnl >= 0 ? "+" : ""}${fm(g.pnl)} (${pc(g.pnlPct)})</div>` : ""}
+        </div>
+      </div>
+      <div class="grid3" style="margin-top:10px;gap:6px">
+        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">LTP</div><b class="num" style="font-size:12.5px">${g.ltp > 0 ? fmP(g.ltp) : "—"}</b></div>
+        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">Avg Buy</div><b class="num" style="font-size:12.5px">${g.avgBuy > 0 ? fmP(g.avgBuy) : "—"}</b></div>
+        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">Invested</div><b class="num" style="font-size:12.5px">${fc(g.cost)}</b></div>
+      </div>
+      <div style="display:flex;height:8px;border-radius:999px;overflow:hidden;margin-top:10px;background:var(--surface-2)">
+        ${memList.map((mm, i) => `<div style="width:${Math.max(2, (g.qty > 0 ? mm.qty : mm.curVal) / denom * 100)}%;background:${barColors[i % barColors.length]}"></div>`).join("")}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+        ${memList.map((mm, i) => {
+          const pct = (g.qty > 0 ? mm.qty : mm.curVal) / denom * 100;
+          return `<span class="sub" style="display:inline-flex;align-items:center;gap:4px"><i style="width:8px;height:8px;border-radius:50%;background:${barColors[i % barColors.length]};display:inline-block"></i>${esc(mm.mem.name)}: <b>${fmtQty(mm.qty)} ${g.unitLbl}</b> (${pct.toFixed(0)}%)</span>`;
+        }).join("")}
+      </div>
+    </div>
+    <div class="sec-h" style="margin-top:12px"><h2>Member-wise Breakdown</h2></div>
+    <div class="card">${itemRows}</div>`);
 }
 
 function openRates() { dr = { tab: "ppf", list: JSON.parse(JSON.stringify(S.rates)), nd: TK, nr: "" }; sheet = "rates"; render(); }
