@@ -1258,17 +1258,29 @@ function vAssetsOnly() {
     return true;
   };
   const sortFn = (a, b) => aSort === "name" ? a.name.localeCompare(b.name) : aSort === "gain" ? ((b.cost > 0 ? (cur(b) - b.cost) / b.cost : -999) - (a.cost > 0 ? (cur(a) - a.cost) / a.cost : -999)) : cur(b) - cur(a);
+  const fmtN = p => p > 0 ? Math.round(p).toLocaleString("en-IN") : "—";
   const holdRow = h => {
     const T = TYPES[h.type], v = cur(h);
     const hasGain = h.cost > 0 && !["ppf", "ssy", "epf"].includes(h.type);
     const gPct = hasGain ? (v - h.cost) / h.cost * 100 : 0;
     const m = ["stock", "goldetf", "mf"].includes(h.type) ? holdUnitMetrics(h) : null;
+    if (m) {
+      return `<div class="li" style="padding:7px 0;gap:8px" onclick="openHold(${h.id})">
+        <div class="li-m" style="min-width:0">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
+            <b style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.name)}</b>
+            <b class="num" style="font-size:12.5px;white-space:nowrap">${fc(v)}</b>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:2px;font-size:10.5px;color:var(--muted)">
+            <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${m.qty > 0 ? fmtQty(m.qty) : "—"} · Avg ${fmtN(m.avgBuy)} · LTP ${fmtN(m.ltp)}${m.cost > 0 ? " · Inv " + fc(m.cost) : ""}</span>
+            ${hasGain ? `<span class="num" style="font-weight:700;color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap">${pc(gPct)}</span>` : ""}
+          </div>
+        </div>
+      </div>`;
+    }
     return `<div class="li" onclick="openHold(${h.id})">
       <div class="li-ic" style="background:${T.bg}">${ic(T.icon, 17)}</div>
-      <div class="li-m"><b>${esc(h.name)}</b>
-        ${m ? `<div class="sub num">${m.qty > 0 ? `${fmtQty(m.qty)} ${m.unitLbl}` : "—"} · LTP <b>${m.ltp > 0 ? fmP(m.ltp) : "—"}</b> · Avg <b>${m.avgBuy > 0 ? fmP(m.avgBuy) : "—"}</b></div>
-        <div class="sub num" style="margin-top:1px">Inv ${fc(m.cost)} · Cur ${fc(m.curVal)}</div>`
-        : `<div class="sub">${holdSubtitle(h)}</div>`}
+      <div class="li-m"><b>${esc(h.name)}</b><div class="sub">${holdSubtitle(h)}</div>
         <div class="bar" style="height:4px;margin-top:5px;max-width:120px"><i style="width:${Math.max(3, Math.min(100, v / ta * 100))}%;background:${T.color}"></i></div>
       </div>
       <div class="li-r"><b class="num">${fm(v)}</b>${hasGain ? `<span class="sub num" style="color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(gPct)}</span>` : ""}</div>
@@ -1279,21 +1291,24 @@ function vAssetsOnly() {
     const groups = buildFamGroups(matchH);
     const gList = groups.sort((a, b) => aSort === "name" ? a.name.localeCompare(b.name) : aSort === "gain" ? (b.pnlPct - a.pnlPct) : (b.curVal - a.curVal));
     if (gList.length) {
-      famCard = `<div class="card" style="margin-top:12px">
-        <div class="row" style="margin-bottom:8px">
-          <div class="row-start"><span style="font-size:17px">👨‍👩‍👧‍👦</span><b>Family Consolidated (${gList.length})</b></div>
-          <span class="sub">Tap to split</span>
+      famCard = `<div class="card" style="margin-top:12px;padding:10px 12px">
+        <div class="row" style="margin-bottom:4px">
+          <b style="font-size:12.5px">Family Consolidated (${gList.length})</b>
+          <span class="sub" style="font-size:10.5px">Tap for split</span>
         </div>
         ${gList.map(g => {
-          const T = TYPES[g.type] || TYPES.stock;
           const memCnt = new Set(g.items.map(it => accMem(it.acc))).size;
-          return `<div class="li" onclick="openFamHold('${escAttr(g.key)}')">
-            <div class="li-ic" style="background:${T.bg}">${ic(T.icon, 17)}</div>
-            <div class="li-m"><b>${esc(g.name)}</b> <span class="badge soft">${memCnt} ${memCnt === 1 ? "member" : "members"}</span>
-              <div class="sub num">${fmtQty(g.qty)} ${g.unitLbl} · LTP <b>${g.ltp > 0 ? fmP(g.ltp) : "—"}</b> · Avg <b>${g.avgBuy > 0 ? fmP(g.avgBuy) : "—"}</b></div>
-              <div class="sub num" style="margin-top:1px">Inv ${fc(g.cost)} · Cur ${fc(g.curVal)}</div>
+          return `<div class="li" style="padding:7px 0;gap:6px" onclick="openFamHold('${escAttr(g.key)}')">
+            <div class="li-m" style="min-width:0">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b style="font-size:12.5px">${esc(g.name)}</b> <span style="font-size:10px;color:var(--muted)">(${memCnt})</span></span>
+                <b class="num" style="font-size:12.5px;white-space:nowrap">${fc(g.curVal)}</b>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:2px;font-size:10.5px;color:var(--muted)">
+                <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmtQty(g.qty)} · Avg ${fmtN(g.avgBuy)} · LTP ${fmtN(g.ltp)}${g.cost > 0 ? " · Inv " + fc(g.cost) : ""}</span>
+                ${g.cost > 0 ? `<span class="num" style="font-weight:700;color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap">${pc(g.pnlPct)}</span>` : ""}
+              </div>
             </div>
-            <div class="li-r"><b class="num">${fm(g.curVal)}</b>${g.cost > 0 ? `<span class="sub num" style="color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(g.pnlPct)}</span>` : ""}</div>
           </div>`;
         }).join("")}
       </div>`;
@@ -2749,70 +2764,69 @@ function openFamHold(key) {
 function vFamHold() {
   const g = buildFamGroups().find(x => x.key === dr.famKey);
   if (!g) return sheetWrap("Holding Breakdown", `<div class="sub">No holdings found.</div>`);
-  const T = TYPES[g.type] || TYPES.stock;
   const barColors = ["#2d9f89", "#4f8df7", "#f59e0b", "#a855f7", "#ef4444", "#06b6d4"];
-  // Aggregate by member for the proportional bar
+  const fmtN = p => p > 0 ? Math.round(p).toLocaleString("en-IN") : "—";
   const memMap = {};
   g.items.forEach(h => {
     const mid = accMem(h.acc) || 0;
     const mem = S.mems.find(x => x.id == mid) || { id: mid, name: "Member", icon: "🙂" };
     const m = holdUnitMetrics(h);
     if (!memMap[mid]) memMap[mid] = { mem, qty: 0, cost: 0, curVal: 0 };
-    memMap[mid].qty += m.qty;
-    memMap[mid].cost += m.cost;
-    memMap[mid].curVal += m.curVal;
+    memMap[mid].qty += m.qty; memMap[mid].cost += m.cost; memMap[mid].curVal += m.curVal;
   });
   const memList = Object.values(memMap).sort((a, b) => (b.qty - a.qty) || (b.curVal - a.curVal));
   const denom = g.qty > 0 ? g.qty : (g.curVal || 1);
-  const itemRows = g.items.slice().sort((a, b) => ((+b.units || 0) - (+a.units || 0)) || (cur(b) - cur(a))).map(h => {
+  const rows = g.items.slice().sort((a, b) => ((+b.units || 0) - (+a.units || 0)) || (cur(b) - cur(a))).map(h => {
     const acc = S.accs.find(a => a.id == h.acc);
     const mem = acc ? S.mems.find(x => x.id == acc.mem) : null;
     const m = holdUnitMetrics(h);
-    const sharePct = g.qty > 0 ? (m.qty / g.qty * 100) : (g.curVal > 0 ? m.curVal / g.curVal * 100 : 0);
-    return `<div class="li" onclick="openHold(${h.id})">
-      <div class="li-ic" style="background:var(--surface-2);font-size:17px">${esc(mem ? mem.icon : "🙂")}</div>
-      <div class="li-m">
-        <b>${esc(mem ? mem.name : "Member")}</b> <span class="badge soft">${sharePct.toFixed(1)}%</span>
-        <div class="sub">${esc(acc ? acc.name : "—")}</div>
-        <div class="sub num" style="margin-top:2px"><b>${fmtQty(m.qty)} ${m.unitLbl}</b> · LTP ${m.ltp > 0 ? fmP(m.ltp) : "—"} · Avg ${m.avgBuy > 0 ? fmP(m.avgBuy) : "—"}</div>
-        <div class="sub num">Inv ${fm(m.cost)} · Cur ${fm(m.curVal)}</div>
-      </div>
-      <div class="li-r">
-        <b class="num">${fm(m.curVal)}</b>
-        ${m.cost > 0 ? `<span class="sub num" style="color:${m.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${pc(m.pnlPct)}</span>` : ""}
-      </div>
-    </div>`;
+    const pct = g.qty > 0 ? (m.qty / g.qty * 100) : (g.curVal > 0 ? m.curVal / g.curVal * 100 : 0);
+    return `<tr style="border-top:1px solid var(--line);cursor:pointer" onclick="openHold(${h.id})">
+      <td style="text-align:left;padding:7px 6px"><b style="font-size:11.5px">${esc(mem ? mem.name : "Member")}</b><div style="font-size:9.5px;color:var(--muted)">${esc(acc ? acc.name : "—")}</div></td>
+      <td style="padding:7px 4px" class="num"><b>${fmtQty(m.qty)}</b><div style="font-size:9.5px;color:var(--muted)">${pct.toFixed(0)}%</div></td>
+      <td style="padding:7px 4px" class="num"><div>${fmtN(m.avgBuy)}</div><div style="font-size:9.5px;color:var(--muted)">${fmtN(m.ltp)}</div></td>
+      <td style="padding:7px 4px" class="num"><div>${fc(m.curVal)}</div><div style="font-size:9.5px;color:var(--muted)">${fc(m.cost)}</div></td>
+      <td style="padding:7px 6px" class="num">${m.cost > 0 ? `<b style="color:${m.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"}">${pc(m.pnlPct)}</b>` : "—"}</td>
+    </tr>`;
   }).join("");
 
   return sheetWrap(esc(g.name), `
-    <div class="card" style="background:#f7faff;border-color:rgba(79,141,247,.2)">
-      <div class="row">
-        <div>
-          <span class="badge soft">${T.label}${g.ticker ? " · " + esc(g.ticker) : (g.mfCode ? " · AMFI " + esc(g.mfCode) : "")}</span>
-          <div class="kpi-label" style="margin-top:6px">Family Total (${fmtQty(g.qty)} ${g.unitLbl})</div>
-        </div>
-        <div class="li-r">
-          <b class="num" style="font-size:20px">${fm(g.curVal)}</b>
-          ${g.cost > 0 ? `<div class="sub num" style="color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};font-weight:700">${g.pnl >= 0 ? "+" : ""}${fm(g.pnl)} (${pc(g.pnlPct)})</div>` : ""}
-        </div>
+    <div class="card" style="padding:10px 12px;background:#f7faff;border-color:rgba(79,141,247,.2)">
+      <div class="row" style="align-items:baseline">
+        <span class="sub" style="font-size:11px">Total <b>${fmtQty(g.qty)} ${g.unitLbl}</b>${g.ticker ? " · " + esc(g.ticker) : ""}</span>
+        <b class="num" style="font-size:15px">${fc(g.curVal)} ${g.cost > 0 ? `<span style="font-size:11px;color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"}">${pc(g.pnlPct)}</span>` : ""}</b>
       </div>
-      <div class="grid3" style="margin-top:10px;gap:6px">
-        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">LTP</div><b class="num" style="font-size:12.5px">${g.ltp > 0 ? fmP(g.ltp) : "—"}</b></div>
-        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">Avg Buy</div><b class="num" style="font-size:12.5px">${g.avgBuy > 0 ? fmP(g.avgBuy) : "—"}</b></div>
-        <div class="muted-box" style="padding:7px 8px"><div class="sub" style="font-size:10px">Invested</div><b class="num" style="font-size:12.5px">${fc(g.cost)}</b></div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px;text-align:center;font-size:10.5px">
+        <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">LTP</div><b class="num">${fmtN(g.ltp)}</b></div>
+        <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">Avg</div><b class="num">${fmtN(g.avgBuy)}</b></div>
+        <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">Inv</div><b class="num">${fc(g.cost)}</b></div>
+        <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">P&amp;L</div><b class="num" style="color:${g.pnl >= 0 ? "var(--ok)" : "var(--bad)"}">${g.cost > 0 ? (g.pnl >= 0 ? "+" : "") + fc(g.pnl) : "—"}</b></div>
       </div>
-      <div style="display:flex;height:8px;border-radius:999px;overflow:hidden;margin-top:10px;background:var(--surface-2)">
+      <div style="display:flex;height:6px;border-radius:999px;overflow:hidden;margin-top:8px;background:var(--surface-2)">
         ${memList.map((mm, i) => `<div style="width:${Math.max(2, (g.qty > 0 ? mm.qty : mm.curVal) / denom * 100)}%;background:${barColors[i % barColors.length]}"></div>`).join("")}
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;font-size:10px;color:var(--muted)">
         ${memList.map((mm, i) => {
           const pct = (g.qty > 0 ? mm.qty : mm.curVal) / denom * 100;
-          return `<span class="sub" style="display:inline-flex;align-items:center;gap:4px"><i style="width:8px;height:8px;border-radius:50%;background:${barColors[i % barColors.length]};display:inline-block"></i>${esc(mm.mem.name)}: <b>${fmtQty(mm.qty)} ${g.unitLbl}</b> (${pct.toFixed(0)}%)</span>`;
+          return `<span style="display:inline-flex;align-items:center;gap:3px"><i style="width:7px;height:7px;border-radius:50%;background:${barColors[i % barColors.length]};display:inline-block"></i>${esc(mm.mem.name)} <b>${fmtQty(mm.qty)}</b> (${pct.toFixed(0)}%)</span>`;
         }).join("")}
       </div>
     </div>
-    <div class="sec-h" style="margin-top:12px"><h2>Member-wise Breakdown</h2></div>
-    <div class="card">${itemRows}</div>`);
+    <div style="margin-top:10px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)">
+      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:right">
+        <thead style="background:var(--surface-2);color:var(--muted);font-size:9.5px">
+          <tr>
+            <th style="text-align:left;padding:6px">Member / Acct</th>
+            <th style="padding:6px 4px">Qty (%)</th>
+            <th style="padding:6px 4px">Avg/LTP</th>
+            <th style="padding:6px 4px">Cur/Inv</th>
+            <th style="padding:6px">P&amp;L</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div class="sub" style="margin-top:6px;font-size:10px;text-align:center">Tap any row to edit that holding</div>`);
 }
 
 function openRates() { dr = { tab: "ppf", list: JSON.parse(JSON.stringify(S.rates)), nd: TK, nr: "" }; sheet = "rates"; render(); }
