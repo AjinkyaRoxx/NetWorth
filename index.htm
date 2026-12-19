@@ -1363,7 +1363,8 @@ function vAssetsOnly() {
         title: h.name,
         qty: m.qty, avgBuy: m.avgBuy, ltp: m.ltp, cost: m.cost, curVal: v,
         dayChg: _q && typeof _q.chg === "number" ? _q.chg : null,
-        pf: groupPerfStats({ items: [h], curVal: v, cost: m.cost })
+        pf: groupPerfStats({ items: [h], curVal: v, cost: m.cost }),
+        splits: (h.type === "stock" || h.type === "goldetf") ? splitsForHolding(h.ticker, h.acc) : []
       });
     }
     return `<div class="li" onclick="openHold(${h.id})">
@@ -1407,7 +1408,8 @@ function vAssetsOnly() {
             tag: memCnt > 1 ? (memCnt + " members") : "",
             qty: g.qty, avgBuy: g.avgBuy, ltp: g.ltp, cost: g.cost, curVal: g.curVal,
             dayChg: _q && typeof _q.chg === "number" ? _q.chg : null,
-            pf: groupPerfStats(g)
+            pf: groupPerfStats(g),
+            splits: (g.type === "stock" || g.type === "goldetf") ? splitsForHolding(g.ticker, null) : []
           });
         }).join("") : "");
       }).join("") : "";
@@ -2088,7 +2090,11 @@ function vHold() {
         <div class="muted-box" style="padding:5px 3px"><div class="sub" style="font-size:9px">Trades</div><b class="num">${hPerf ? hPerf.tradeCnt : 0}</b></div>
       </div>`
     : "";
-  return sheetWrap(dr.id ? (loan ? "Edit Loan Ledger" : "Edit Holding") : (loan ? "New Loan Ledger" : "Add Holding"), `${hPerfStrip}
+  const hSplits = stk && dr.id ? splitsForHolding(dr.ticker, dr.acc) : [];
+  const hSplitNote = hSplits.length
+    ? `<div class="muted-box" style="margin-bottom:10px;background:#fffbeb;color:#92400e;font-size:11px;display:flex;align-items:center;gap:6px"><span style="width:7px;height:7px;border-radius:50%;background:#d97706;flex-shrink:0"></span><span><b>Split/bonus:</b> ${hSplits.map(s => esc(s.d + " (" + s.ratio + ")")).join(", ")} — cross-check Qty &amp; Avg with Kite.</span></div>`
+    : "";
+  return sheetWrap(dr.id ? (loan ? "Edit Loan Ledger" : "Edit Holding") : (loan ? "New Loan Ledger" : "Add Holding"), `${hPerfStrip}${hSplitNote}
     <label>Type</label>
     <div class="type-grid">${Object.keys(TYPES).map(k => `<button type="button" class="type-tile ${tp === k ? "sel" : ""}" onclick="setHoldType('${k}')">${ic(TYPES[k].icon, 14)}<span>${TYPES[k].label}</span></button>`).join("")}</div>
     <div class="grid2">
@@ -3149,6 +3155,42 @@ function inlineRetChips(pf, absPct, hasCost, curVal) {
   return parts.length ? '<div class="num" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;font-size:10px;font-weight:700">' + parts.join('<span style="color:var(--line)">·</span>') + '</div>' : "";
 }
 
+let SPLITS = {};
+try { const _sp = localStorage.getItem("nw_splits"); if (_sp) SPLITS = JSON.parse(_sp) || {}; } catch (e) {}
+
+function syncSplits(tickers) {
+  if (!GS) return;
+  const list = tickers && tickers.length
+    ? [...new Set(tickers.map(t => String(t || "").trim().toUpperCase()).filter(Boolean))]
+    : [...new Set((S.holds || []).filter(h => (h.type === "stock" || h.type === "goldetf") && h.ticker).map(h => h.ticker.toUpperCase()))];
+  if (!list.length) return;
+  srv("fetchSplits", list).then(res => {
+    if (!res || typeof res !== "object") return;
+    Object.keys(res).forEach(k => {
+      const bt = baseTicker(k);
+      if (Array.isArray(res[k]) && res[k].length) {
+        SPLITS[k.toUpperCase()] = res[k];
+        if (bt) SPLITS[bt] = res[k];
+      }
+    });
+    try { localStorage.setItem("nw_splits", JSON.stringify(SPLITS)); } catch (e) {}
+    render();
+  }).catch(() => {});
+}
+
+function splitsForHolding(ticker, accId) {
+  const tk = String(ticker || "").trim().toUpperCase();
+  const bt = baseTicker(tk);
+  if (!bt) return [];
+  const evs = SPLITS[tk] || SPLITS[bt] || [];
+  if (!evs.length) return [];
+  const trs = (S.trades || []).filter(tr => (accId == null || tr.acc == accId) && baseTicker(tr.symbol || tr.ticker) === bt && tr.d);
+  if (!trs.length) return [];
+  let minD = trs[0].d, maxD = trs[0].d;
+  trs.forEach(tr => { if (tr.d < minD) minD = tr.d; if (tr.d > maxD) maxD = tr.d; });
+  return evs.filter(ev => ev && ev.d && ev.d >= minD && ev.d <= maxD);
+}
+
 const fmt2 = n => (+n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function kiteRowHTML(o) {
   const hasCost = o.cost > 0;
@@ -3170,7 +3212,8 @@ function kiteRowHTML(o) {
   const qtyStr = o.qty > 0 ? fmtQty(o.qty) : "—";
   const avgStr = o.avgBuy > 0 ? fmt2(o.avgBuy) : "—";
   const ltpStr = o.ltp > 0 ? fmt2(o.ltp) : "—";
-  const invStr = hasCost ? ("Invested " + fmt2(o.cost)) : "Invested —";
+  const invStr = hasCost ? ("Inv. " + fmt2(o.cost)) : "Inv. —";
+  const curStr = "Cur. " + (o.curVal > 0 ? fmt2(o.curVal) : "—");
   return '<div class="li" style="padding:11px 0;gap:0;cursor:pointer" onclick="' + o.onclick + '">' +
     '<div class="li-m" style="min-width:0;width:100%">' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
@@ -3178,14 +3221,20 @@ function kiteRowHTML(o) {
         topRight +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:3px">' +
-        '<span style="font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em">' + esc(o.title) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden">' +
+          '<span style="font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em">' + esc(o.title) + '</span>' +
+          (o.splits && o.splits.length ? '<span title="' + esc("Split/bonus: " + o.splits.map(s => s.d + " (" + s.ratio + ")").join(", ") + " — cross-check Qty/Avg") + '" style="width:7px;height:7px;border-radius:50%;background:#d97706;flex-shrink:0;display:inline-block"></span>' : '') +
+        '</span>' +
         midRight +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:3px;font-size:11px;color:var(--muted)">' +
         '<span class="num" style="white-space:nowrap">' + invStr + '</span>' +
-        '<span class="num" style="white-space:nowrap">LTP ' + ltpStr + chgHtml + '</span>' +
+        '<span class="num" style="white-space:nowrap">' + curStr + '</span>' +
       '</div>' +
-      (extraParts.length ? '<div class="num" style="display:flex;gap:8px;margin-top:3px;font-size:10px;font-weight:600">' + extraParts.join('<span style="color:var(--line)">·</span>') + '</div>' : '') +
+      '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:2px;font-size:10.5px;color:var(--muted)">' +
+        '<span class="num" style="white-space:nowrap">LTP ' + ltpStr + chgHtml + '</span>' +
+        (extraParts.length ? '<span class="num" style="display:inline-flex;gap:6px;font-size:10px;font-weight:600;white-space:nowrap">' + extraParts.join('<span style="color:var(--line)">·</span>') + '</span>' : '') +
+      '</div>' +
     '</div>' +
   '</div>';
 }
@@ -3556,7 +3605,7 @@ function commitTradeCSV() {
   const rb = rebuildHoldingsFromTrades(acc.id);
   sheet = null; save();
   toast("EQ: " + added + " imported (" + skipped + " dup" + (crossAcc ? ", " + crossAcc + " blocked" : "") + ") · " + rb.created + " new, " + rb.updated + " updated" + (rb.removed ? ", " + rb.removed + " sold/closed" : ""));
-  render();
+  syncSplits(); render();
 }
 
 function vCSVImport() {
@@ -3656,6 +3705,7 @@ function syncDividends() {
       });
     });
     items.sort((a, b) => a.d < b.d ? 1 : -1);
+    syncSplits(tickers);
     dr = { items, tds: false, stats: { tickers: tickers.length, rawCnt, dupCnt, eligSkip } };
     sheet = "divsync"; render();
   }).catch(() => { setSpin(false); st("Synced to Sheet", "ok"); toast("Couldn't reach dividend feed"); });
