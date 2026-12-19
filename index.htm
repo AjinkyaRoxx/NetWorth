@@ -1268,12 +1268,12 @@ function vAssetsOnly() {
       return `<div class="li" style="padding:7px 0;gap:8px" onclick="openHold(${h.id})">
         <div class="li-m" style="min-width:0">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
-            <b style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.name)}</b>
-            <b class="num" style="font-size:12.5px;white-space:nowrap">${fc(v)}</b>
+            <b style="display:inline;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.name)}</b>
+            <b class="num" style="display:inline;font-size:12.5px;white-space:nowrap;flex-shrink:0">${fc(v)}</b>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:2px;font-size:10.5px;color:var(--muted)">
-            <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${m.qty > 0 ? fmtQty(m.qty) : "—"} · Avg ${fmtN(m.avgBuy)} · LTP ${fmtN(m.ltp)}${m.cost > 0 ? " · Inv " + fc(m.cost) : ""}</span>
-            ${hasGain ? `<span class="num" style="font-weight:700;color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap">${pc(gPct)}</span>` : ""}
+            <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Qty ${m.qty > 0 ? fmtQty(m.qty) : "—"} | Avg ${fmtN(m.avgBuy)} · LTP ${fmtN(m.ltp)}${m.cost > 0 ? " · Inv " + fc(m.cost) : ""}</span>
+            ${hasGain ? `<span class="num" style="font-weight:700;color:${gPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap;flex-shrink:0">${pc(gPct)}</span>` : ""}
           </div>
         </div>
       </div>`;
@@ -1301,12 +1301,12 @@ function vAssetsOnly() {
           return `<div class="li" style="padding:7px 0;gap:6px" onclick="openFamHold('${escAttr(g.key)}')">
             <div class="li-m" style="min-width:0">
               <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
-                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b style="font-size:12.5px">${esc(g.name)}</b> <span style="font-size:10px;color:var(--muted)">(${memCnt})</span></span>
-                <b class="num" style="font-size:12.5px;white-space:nowrap">${fc(g.curVal)}</b>
+                <span style="display:inline-flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden;white-space:nowrap"><b style="display:inline;font-size:12.5px;overflow:hidden;text-overflow:ellipsis">${esc(g.name)}</b><span style="font-size:10px;color:var(--muted);flex-shrink:0">${memCnt} ${memCnt === 1 ? "member" : "members"}</span></span>
+                <b class="num" style="display:inline;font-size:12.5px;white-space:nowrap;flex-shrink:0">${fc(g.curVal)}</b>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:2px;font-size:10.5px;color:var(--muted)">
-                <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmtQty(g.qty)} · Avg ${fmtN(g.avgBuy)} · LTP ${fmtN(g.ltp)}${g.cost > 0 ? " · Inv " + fc(g.cost) : ""}</span>
-                ${g.cost > 0 ? `<span class="num" style="font-weight:700;color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap">${pc(g.pnlPct)}</span>` : ""}
+                <span class="num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Qty ${fmtQty(g.qty)} | Avg ${fmtN(g.avgBuy)} · LTP ${fmtN(g.ltp)}${g.cost > 0 ? " · Inv " + fc(g.cost) : ""}</span>
+                ${g.cost > 0 ? `<span class="num" style="font-weight:700;color:${g.pnlPct >= 0 ? "var(--ok)" : "var(--bad)"};white-space:nowrap;flex-shrink:0">${pc(g.pnlPct)}</span>` : ""}
               </div>
             </div>
           </div>`;
