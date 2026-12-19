@@ -3066,34 +3066,52 @@ function eligibleQtyOnExDate(accId, ticker, exDate) {
 
 function rebuildHoldingsFromTrades(accId) {
   const accTrades = (S.trades || []).filter(tr => tr.acc == accId);
-  const byTicker = {};
+  // Group by base symbol (exchange-agnostic) so NSE buy + BSE sell net to zero!
+  const byKey = {};
   accTrades.forEach(tr => {
-    const tk = (tr.ticker || "").toUpperCase();
-    if (!tk) return;
-    (byTicker[tk] = byTicker[tk] || []).push(tr);
+    const bt = baseTicker(tr.symbol || tr.ticker);
+    if (!bt) return;
+    (byKey[bt] = byKey[bt] || []).push(tr);
   });
-  let created = 0, updated = 0;
-  Object.keys(byTicker).forEach(tk => {
-    const list = byTicker[tk];
+  let created = 0, updated = 0, removed = 0;
+  Object.keys(byKey).forEach(bt => {
+    const list = byKey[bt];
     const { totalQty, totalCost } = fifoLotsForTicker(list);
-    const sym = list[0].symbol || tk.split(":")[1] || tk;
+    // Prefer latest buy exchange/ticker if open, else first row
+    const openRef = list.slice().reverse().find(tr => tr.side === "buy") || list[0];
+    const tk = (openRef.ticker || ("NSE:" + bt)).toUpperCase();
+    const sym = openRef.symbol || bt;
     const isGoldETF = /GOLDBEES|GOLDCASE|SETFGOLD|AXISGOLD|HDFCGOLD|ICICIGOLD|NIPPON.*GOLD|KOTAKGOLD|SBIGOLD/i.test(sym);
-    const ex = S.holds.find(h => h.acc == accId && (h.ticker || "").toUpperCase() === tk);
-    if (ex) {
-      ex.units = Math.round(totalQty * 10000) / 10000;
-      ex.cost = Math.round(totalCost * 100) / 100;
-      updated++;
-    } else if (totalQty > 0.0001) {
-      S.holds.push({
-        id: uid(), acc: accId, type: isGoldETF ? "goldetf" : "stock",
-        name: sym, ticker: tk,
-        units: Math.round(totalQty * 10000) / 10000,
-        cost: Math.round(totalCost * 100) / 100
-      });
-      created++;
+    const matching = S.holds.filter(h => h.acc == accId && (h.type === "stock" || h.type === "goldetf") && baseTicker(h.ticker || h.name) === bt);
+    const ex = matching[0];
+    // Remove any duplicate holding rows for the same base symbol in the same account
+    if (matching.length > 1) {
+      const dropIds = new Set(matching.slice(1).map(h => h.id));
+      S.holds = S.holds.filter(h => !dropIds.has(h.id));
+      removed += dropIds.size;
+    }
+    if (totalQty > 0.0001) {
+      if (ex) {
+        ex.units = Math.round(totalQty * 10000) / 10000;
+        ex.cost = Math.round(totalCost * 100) / 100;
+        if (!ex.ticker) ex.ticker = tk;
+        updated++;
+      } else {
+        S.holds.push({
+          id: uid(), acc: accId, type: isGoldETF ? "goldetf" : "stock",
+          name: sym, ticker: tk,
+          units: Math.round(totalQty * 10000) / 10000,
+          cost: Math.round(totalCost * 100) / 100
+        });
+        created++;
+      }
+    } else if (ex) {
+      // Fully sold across NSE/BSE — remove ghost holding (trades remain for past dividends & history)
+      S.holds = S.holds.filter(h => h.id !== ex.id);
+      removed++;
     }
   });
-  return { created, updated };
+  return { created, updated, removed };
 }
 
 function calcXIRR(flows) {
@@ -3418,6 +3436,17 @@ function onTradeCSVFile(inp) {
   });
 }
 
+function clearAccountTrades(accId, kind) {
+  const acc = S.accs.find(a => a.id == accId);
+  if (!acc) return;
+  const label = kind === "mf" ? "MFTrades" : kind === "fo" ? "FOTrades" : "Equity Trades";
+  if (!confirm("Delete all imported " + label + " for " + acc.name + "?")) return;
+  if (kind === "mf") S.mfTrades = (S.mfTrades || []).filter(t => t.acc != accId);
+  else if (kind === "fo") S.foTrades = (S.foTrades || []).filter(t => t.acc != accId);
+  else S.trades = (S.trades || []).filter(t => t.acc != accId);
+  save(); toast("Cleared " + label + " for " + acc.name); render();
+}
+
 function commitTradeCSV() {
   const acc = S.accs.find(a => a.id == dr.accId);
   if (!acc) { toast("Select an account first"); return; }
@@ -3468,12 +3497,18 @@ function commitTradeCSV() {
   }
 
   if (!Array.isArray(S.trades)) S.trades = [];
+  const isUniqueTid = tid => tid && !/^IPO$|^OFS$|^BONUS$|^SPLIT$|^BUYBACK$|^CORP/i.test(String(tid).trim());
   const existKey = new Set(S.trades.map(t => t.acc + "|" + t.d + "|" + t.ticker + "|" + t.side + "|" + t.qty + "|" + t.price + "|" + (t.tradeId || "")));
-  let added = 0, skipped = 0;
+  const globalTid = new Map();
+  S.trades.forEach(t => { if (isUniqueTid(t.tradeId)) globalTid.set(String(t.tradeId).trim(), t.acc); });
+  let added = 0, skipped = 0, crossAcc = 0;
   dr.rows.forEach(r => {
     const k = acc.id + "|" + r.d + "|" + r.ticker + "|" + r.side + "|" + r.qty + "|" + r.price + "|" + (r.tradeId || "");
     if (existKey.has(k)) { skipped++; return; }
+    const tid = String(r.tradeId || "").trim();
+    if (isUniqueTid(tid) && globalTid.has(tid) && globalTid.get(tid) != acc.id) { crossAcc++; return; }
     existKey.add(k);
+    if (isUniqueTid(tid)) globalTid.set(tid, acc.id);
     S.trades.push({
       id: uid(), acc: acc.id, mem: acc.mem || dm(),
       tradeCode: acc.tradeCode || dr.detectedCode || "",
@@ -3484,7 +3519,7 @@ function commitTradeCSV() {
   });
   const rb = rebuildHoldingsFromTrades(acc.id);
   sheet = null; save();
-  toast("EQ: " + added + " imported (" + skipped + " dup) · " + rb.created + " new, " + rb.updated + " updated");
+  toast("EQ: " + added + " imported (" + skipped + " dup" + (crossAcc ? ", " + crossAcc + " blocked" : "") + ") · " + rb.created + " new, " + rb.updated + " updated" + (rb.removed ? ", " + rb.removed + " sold/closed" : ""));
   render();
 }
 
