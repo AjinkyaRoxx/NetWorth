@@ -367,7 +367,7 @@ const TK = ymd(new Date());
 let S = {
   cur: "₹", ccy: "INR", every: 30, adj: 0, manual: 0, exp: 0,
   goals: [], targets: {}, rates: JSON.parse(JSON.stringify(DEFAULT_RATES)),
-  sips: [], holidays: DEFAULT_HOLIDAYS.slice(), policies: [], bills: [], transfers: [], efMonths: 6,
+  sips: [], holidays: DEFAULT_HOLIDAYS.slice(), policies: [], bills: [], transfers: [], trades: [], efMonths: 6,
   mems: [], accs: [], holds: [], snaps: [], cf: []
 };
 let view = "all", RATE = null, MFNAVS = {}, STOCKS = {}, hide = false, tab = "home", wTab = "assets", cfTab = "overview", insTab = "overview", sheet = null;
@@ -399,6 +399,7 @@ function ensureMem() {
   if (!Array.isArray(S.policies)) S.policies = [];
   if (!Array.isArray(S.bills)) S.bills = [];
   if (!Array.isArray(S.transfers)) S.transfers = [];
+  if (!Array.isArray(S.trades)) S.trades = [];
   if (!S.efMonths) S.efMonths = 6;
   ensureRates();
   if (!S.mems.length) S.mems = [{ id: uid(), name: "Me", icon: "🙂" }];
@@ -1093,7 +1094,7 @@ function render() {
   ).join("");
   const viewFn = { home: vHome, wealth: vWealth, upd: vUpd, cf: vCF, ins: vIns, set: vSet }[tab] || vHome;
   $("#app").innerHTML = viewFn();
-  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : sheet === "famhold" ? vFamHold() : "";
+  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : sheet === "famhold" ? vFamHold() : sheet === "csvimp" ? vCSVImport() : "";
 }
 function mbar() {
   return `<div class="mbar">
@@ -1463,6 +1464,7 @@ function vAssetsOnly() {
   ${cards || `<div class="card empty" style="margin-top:12px"><div class="sub">No matching assets yet.</div></div>`}
   <div class="btn-row" style="margin-top:16px">
     <button class="btn" onclick="openHold(null,'bank')">${ic("plus", 16, 2.3)} Add Asset</button>
+    <button class="btn alt" onclick="openCSVImport()">Import CSV</button>
     <button class="btn alt" onclick="openAcc()">${ic("plus", 16)} Account</button>
   </div>`;
 }
@@ -2926,6 +2928,7 @@ function vFamHold() {
         <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">Inv</div><b class="num">${fc(g.cost)}</b></div>
         <div class="muted-box" style="padding:5px 4px"><div class="sub" style="font-size:9px">P&amp;L</div><b class="num" style="color:${g.pnl >= 0 ? "var(--ok)" : "var(--bad)"}">${g.cost > 0 ? (g.pnl >= 0 ? "+" : "") + fc(g.pnl) : "—"}</b></div>
       </div>
+      ${(() => { const pf = groupPerfStats(g); if (!pf || (pf.xirr === null && pf.cagr === null)) return ""; return `<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-top:4px;text-align:center;font-size:10.5px"><div class="muted-box" style="padding:4px"><div class="sub" style="font-size:9px">XIRR</div><b class="num" style="color:${(pf.xirr||0)>=0?"var(--ok)":"var(--bad)"}">${pf.xirr !== null ? pc(pf.xirr) : "—"}</b></div><div class="muted-box" style="padding:4px"><div class="sub" style="font-size:9px">CAGR (${pf.yrs.toFixed(1)}y)</div><b class="num" style="color:${(pf.cagr||0)>=0?"var(--ok)":"var(--bad)"}">${pf.cagr !== null ? pc(pf.cagr) : "—"}</b></div></div>`; })()}
       <div style="display:flex;height:6px;border-radius:999px;overflow:hidden;margin-top:8px;background:var(--surface-2)">
         ${memList.map((mm, i) => `<div style="width:${Math.max(2, (g.qty > 0 ? mm.qty : mm.curVal) / denom * 100)}%;background:${barColors[i % barColors.length]}"></div>`).join("")}
       </div>
@@ -2953,6 +2956,254 @@ function vFamHold() {
     <div class="sub" style="margin-top:6px;font-size:10px;text-align:center">Tap any row to edit that holding</div>`);
 }
 
+
+// ---------- Tradebook CSV Importer, FIFO Lots, T+2/T+1 Dividends & XIRR/CAGR ----------
+function parseCSVLine(line) {
+  const out = []; let cur = "", inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQ) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else cur += ch;
+    } else {
+      if (ch === '"') inQ = true;
+      else if (ch === ',') { out.push(cur.trim()); cur = ""; }
+      else cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function normDateISO(s) {
+  s = String(s || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+  if (m) return m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+  return "";
+}
+
+function parseZerodhaTradeCSV(text, fileName) {
+  const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+  let hdrIdx = -1, headers = [];
+  for (let i = 0; i < Math.min(20, lines.length); i++) {
+    const cols = parseCSVLine(lines[i]).map(c => c.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+    if (cols.includes("symbol") && (cols.includes("trade_date") || cols.includes("tradedate")) && cols.includes("quantity")) {
+      hdrIdx = i; headers = cols; break;
+    }
+  }
+  if (hdrIdx === -1) return { error: "Could not find Zerodha tradebook headers (symbol, trade_date, quantity, price)." };
+  const idx = (...names) => names.map(n => headers.indexOf(n)).find(i => i >= 0) ?? -1;
+  const iSym = idx("symbol"), iDate = idx("trade_date", "tradedate"), iEx = idx("exchange"),
+        iType = idx("trade_type", "tradetype", "type"), iQty = idx("quantity", "qty"),
+        iPrice = idx("price", "trade_price"), iIsin = idx("isin"), iTid = idx("trade_id", "tradeid"),
+        iSeg = idx("segment");
+  const rows = [];
+  for (let i = hdrIdx + 1; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i]);
+    const sym = String(cols[iSym] || "").trim().toUpperCase().replace(/-EQ$|-BE$/i, "");
+    const d = normDateISO(cols[iDate]);
+    const qty = parseFloat(String(cols[iQty] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const price = parseFloat(String(cols[iPrice] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const side = String(cols[iType] || "buy").trim().toLowerCase();
+    const ex = String(iEx >= 0 ? cols[iEx] : "NSE").trim().toUpperCase() || "NSE";
+    const seg = String(iSeg >= 0 ? cols[iSeg] : "EQ").trim().toUpperCase();
+    if (!sym || !d || qty <= 0 || (side !== "buy" && side !== "sell")) continue;
+    if (seg && seg !== "EQ" && seg !== "MF") continue;
+    rows.push({
+      d, exchange: ex === "BSE" ? "BSE" : "NSE",
+      symbol: sym, ticker: (ex === "BSE" ? "BSE:" : "NSE:") + sym,
+      side, qty, price,
+      isin: iIsin >= 0 ? String(cols[iIsin] || "").trim().toUpperCase() : "",
+      tradeId: iTid >= 0 ? String(cols[iTid] || "").trim() : ""
+    });
+  }
+  const fnMatch = String(fileName || "").toUpperCase().match(/TRADEBOOK[_-]([A-Z0-9]{4,10})[_-]/);
+  const detectedCode = fnMatch ? fnMatch[1] : "";
+  return { rows, detectedCode };
+}
+
+function fifoLotsForTicker(trades) {
+  const sorted = trades.slice().sort((a, b) => a.d !== b.d ? (a.d < b.d ? -1 : 1) : (a.side === "buy" ? -1 : 1));
+  const lots = [];
+  sorted.forEach(tr => {
+    const q = +tr.qty || 0, p = +tr.price || 0;
+    if (tr.side === "buy" && q > 0) {
+      lots.push({ d: tr.d, qty: q, price: p });
+    } else if (tr.side === "sell" && q > 0) {
+      let rem = q;
+      while (rem > 1e-8 && lots.length) {
+        if (lots[0].qty <= rem + 1e-8) { rem -= lots[0].qty; lots.shift(); }
+        else { lots[0].qty -= rem; rem = 0; }
+      }
+    }
+  });
+  const totalQty = lots.reduce((s, l) => s + l.qty, 0);
+  const totalCost = lots.reduce((s, l) => s + l.qty * l.price, 0);
+  return { lots, totalQty, totalCost };
+}
+
+function eligibleQtyOnExDate(accId, ticker, exDate) {
+  const tUp = String(ticker || "").trim().toUpperCase();
+  const prior = (S.trades || []).filter(tr => tr.acc == accId && (tr.ticker || "").toUpperCase() === tUp && tr.d && tr.d < exDate);
+  return Math.max(0, Math.round(fifoLotsForTicker(prior).totalQty * 10000) / 10000);
+}
+
+function rebuildHoldingsFromTrades(accId) {
+  const accTrades = (S.trades || []).filter(tr => tr.acc == accId);
+  const byTicker = {};
+  accTrades.forEach(tr => {
+    const tk = (tr.ticker || "").toUpperCase();
+    if (!tk) return;
+    (byTicker[tk] = byTicker[tk] || []).push(tr);
+  });
+  let created = 0, updated = 0;
+  Object.keys(byTicker).forEach(tk => {
+    const list = byTicker[tk];
+    const { totalQty, totalCost } = fifoLotsForTicker(list);
+    const sym = list[0].symbol || tk.split(":")[1] || tk;
+    const isGoldETF = /GOLDBEES|GOLDCASE|SETFGOLD|AXISGOLD|HDFCGOLD|ICICIGOLD|NIPPON.*GOLD|KOTAKGOLD|SBIGOLD/i.test(sym);
+    const ex = S.holds.find(h => h.acc == accId && (h.ticker || "").toUpperCase() === tk);
+    if (ex) {
+      ex.units = Math.round(totalQty * 10000) / 10000;
+      ex.cost = Math.round(totalCost * 100) / 100;
+      updated++;
+    } else if (totalQty > 0.0001) {
+      S.holds.push({
+        id: uid(), acc: accId, type: isGoldETF ? "goldetf" : "stock",
+        name: sym, ticker: tk,
+        units: Math.round(totalQty * 10000) / 10000,
+        cost: Math.round(totalCost * 100) / 100
+      });
+      created++;
+    }
+  });
+  return { created, updated };
+}
+
+function calcXIRR(flows) {
+  if (!Array.isArray(flows) || flows.length < 2) return null;
+  const hasNeg = flows.some(f => f.amt < 0), hasPos = flows.some(f => f.amt > 0);
+  if (!hasNeg || !hasPos) return null;
+  const t0 = new Date(flows[0].d + "T00:00").getTime();
+  const data = flows.map(f => ({ a: f.amt, t: (new Date(f.d + "T00:00").getTime() - t0) / (365 * 86400000) }));
+  const npv = r => data.reduce((s, x) => s + x.a / Math.pow(1 + r, x.t), 0);
+  const dnpv = r => data.reduce((s, x) => s - x.t * x.a / Math.pow(1 + r, x.t + 1), 0);
+  let r = 0.12;
+  for (let i = 0; i < 60; i++) {
+    const f = npv(r), df = dnpv(r);
+    if (!isFinite(f) || !isFinite(df) || Math.abs(df) < 1e-10) break;
+    const nr = r - f / df;
+    if (nr <= -0.99 || nr > 100) break;
+    if (Math.abs(nr - r) < 1e-6) return nr * 100;
+    r = nr;
+  }
+  let lo = -0.95, hi = 10.0, flo = npv(lo), fhi = npv(hi);
+  if (flo * fhi > 0) return null;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2, fm = npv(mid);
+    if (Math.abs(fm) < 1e-4 || (hi - lo) < 1e-6) return mid * 100;
+    if (flo * fm <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+  }
+  return null;
+}
+
+function groupPerfStats(g) {
+  if (!g || !g.items || !g.items.length) return null;
+  const flows = [];
+  let minD = null;
+  g.items.forEach(h => {
+    const tUp = (h.ticker || "").toUpperCase();
+    const hTrades = (S.trades || []).filter(tr => tr.acc == h.acc && (tr.ticker || "").toUpperCase() === tUp);
+    hTrades.forEach(tr => {
+      const amt = tr.side === "buy" ? -(tr.qty * tr.price) : (tr.qty * tr.price);
+      flows.push({ d: tr.d, amt });
+      if (!minD || tr.d < minD) minD = tr.d;
+    });
+    (S.cf || []).filter(c => c.type === "dividend" && c.hid == h.id && +c.amt > 0).forEach(c => {
+      flows.push({ d: c.d, amt: +c.amt });
+    });
+  });
+  if (!flows.length) return null;
+  flows.push({ d: TK, amt: g.curVal });
+  flows.sort((a, b) => a.d < b.d ? -1 : 1);
+  const xirr = calcXIRR(flows);
+  const yrs = minD ? Math.max(0.01, (new Date(TK + "T00:00") - new Date(minD + "T00:00")) / (365 * 86400000)) : 0;
+  const cagr = g.cost > 0 && yrs >= 0.08 ? (Math.pow(g.curVal / g.cost, 1 / yrs) - 1) * 100 : null;
+  return { xirr, cagr, yrs };
+}
+
+function openCSVImport() {
+  const firstDem = S.accs.find(a => a.tradeCode) || S.accs[0];
+  dr = { accId: firstDem ? firstDem.id : 0, fileName: "", rows: [], detectedCode: "", err: "" };
+  sheet = "csvimp"; render();
+}
+
+function onTradeCSVFile(inp) {
+  const file = inp.files && inp.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseZerodhaTradeCSV(reader.result, file.name);
+    if (parsed.error) { dr.err = parsed.error; dr.rows = []; render(); return; }
+    dr.err = "";
+    dr.fileName = file.name;
+    dr.rows = parsed.rows;
+    dr.detectedCode = parsed.detectedCode;
+    if (parsed.detectedCode) {
+      const match = S.accs.find(a => (a.tradeCode || "").toUpperCase() === parsed.detectedCode.toUpperCase());
+      if (match) dr.accId = match.id;
+    }
+    render();
+  };
+  reader.readAsText(file);
+}
+
+function commitTradeCSV() {
+  const acc = S.accs.find(a => a.id == dr.accId);
+  if (!acc) { toast("Select an account first"); return; }
+  if (!dr.rows || !dr.rows.length) { toast("Upload a CSV first"); return; }
+  if (dr.detectedCode && !acc.tradeCode) acc.tradeCode = dr.detectedCode;
+  if (!Array.isArray(S.trades)) S.trades = [];
+  const existKey = new Set(S.trades.map(t => t.acc + "|" + t.d + "|" + t.ticker + "|" + t.side + "|" + t.qty + "|" + t.price + "|" + (t.tradeId || "")));
+  let added = 0, skipped = 0;
+  dr.rows.forEach(r => {
+    const k = acc.id + "|" + r.d + "|" + r.ticker + "|" + r.side + "|" + r.qty + "|" + r.price + "|" + (r.tradeId || "");
+    if (existKey.has(k)) { skipped++; return; }
+    existKey.add(k);
+    S.trades.push({
+      id: uid(), acc: acc.id, mem: acc.mem || dm(),
+      tradeCode: acc.tradeCode || dr.detectedCode || "",
+      d: r.d, exchange: r.exchange, symbol: r.symbol, ticker: r.ticker,
+      side: r.side, qty: r.qty, price: r.price, isin: r.isin, tradeId: r.tradeId
+    });
+    added++;
+  });
+  const rb = rebuildHoldingsFromTrades(acc.id);
+  sheet = null;
+  save();
+  toast("Imported " + added + " trades (" + skipped + " dup skipped) · " + rb.created + " new, " + rb.updated + " updated");
+  render();
+}
+
+function vCSVImport() {
+  const accOpts = S.accs.map(a => {
+    const m = S.mems.find(x => x.id == a.mem);
+    return "<option value=\"" + a.id + "\" " + (dr.accId == a.id ? "selected" : "") + ">" + (m ? esc(m.name) + " · " : "") + esc(a.name) + (a.tradeCode ? " [" + esc(a.tradeCode) + "]" : "") + "</option>";
+  }).join("");
+  const matched = dr.detectedCode ? S.accs.find(a => (a.tradeCode || "").toUpperCase() === dr.detectedCode.toUpperCase()) : null;
+  return sheetWrap("Import Zerodha Tradebook CSV",
+    "<div class=\"muted-box\" style=\"margin-bottom:10px;font-size:11.5px\">Export from <b>Zerodha Console → Portfolio → Tradebook → Equity → CSV</b>.<br>Auto-builds FIFO lots, Avg Buy, Invested cost, accurate <b>T+2/T+1 dividends</b>, and <b>XIRR / CAGR</b>.</div>" +
+    "<label>Upload Tradebook CSV</label><input type=\"file\" accept=\".csv,text/csv\" onchange=\"onTradeCSVFile(this)\">" +
+    (dr.err ? "<div class=\"muted-box\" style=\"margin-top:8px;color:var(--bad)\">" + esc(dr.err) + "</div>" : "") +
+    (dr.detectedCode ? "<div class=\"muted-box\" style=\"margin-top:8px;background:#f0fdf4;color:var(--ok);font-size:11.5px\">Detected trade code: <b>" + esc(dr.detectedCode) + "</b>" + (matched ? " → matched <b>" + esc(matched.name) + "</b>" : " (pick account below to link)") + "</div>" : "") +
+    "<label style=\"margin-top:10px\">Assign to Member / Account</label><select onchange=\"dr.accId=+this.value;render()\">" + (accOpts || "<option value=\"0\">No accounts yet</option>") + "</select>" +
+    (dr.rows && dr.rows.length ? "<div class=\"card\" style=\"margin-top:10px;padding:10px 12px;background:#f7faff\"><div class=\"row\" style=\"font-size:12px\"><span>Ready to import</span><b>" + dr.rows.length + " trades</b></div><div class=\"sub\" style=\"margin-top:3px\">" + esc(dr.fileName) + " · " + [...new Set(dr.rows.map(r => r.symbol))].length + " unique stocks</div></div>" : "") +
+    "<button type=\"button\" class=\"btn\" style=\"margin-top:14px\" " + (dr.rows && dr.rows.length && dr.accId ? "" : "disabled") + " onclick=\"commitTradeCSV()\">Import &amp; Rebuild Holdings</button>" +
+    "<div class=\"sub\" style=\"margin-top:8px;font-size:10.5px;text-align:center\">Tip: Set each account's Trade Code in <b>Edit Account</b> for automatic matching.</div>");
+}
+
 function openRates() { dr = { tab: "ppf", list: JSON.parse(JSON.stringify(S.rates)), nd: TK, nr: "" }; sheet = "rates"; render(); }
 function addRateRow() {
   const r = parseFloat(dr.nr); if (!dr.nd || !isFinite(r) || r <= 0) { toast("Enter date & RoI %"); return; }
@@ -2967,9 +3218,9 @@ function vRates() {
     <button class="btn" style="margin-top:14px" onclick="S.rates=dr.list;sheet=null;save();toast('Rates saved & recalculated');render()">Save & Recalculate</button>`);
 }
 
-function openAcc(id) { const a = S.accs.find(x => x.id == id); dr = a ? { ...a } : { name: "", icon: "🏦", mem: dm() }; sheet = "acc"; render(); }
-function vAcc() { return sheetWrap(dr.id ? "Edit account" : "New account", `<label>Account name</label><input value="${esc(dr.name)}" oninput="dr.name=this.value"><div class="grid2"><div><label>Icon (emoji)</label><input value="${esc(dr.icon)}" maxlength="4" oninput="dr.icon=this.value"></div>${S.mems.length > 1 ? `<div><label>Owner</label><select onchange="dr.mem=+this.value">${S.mems.map(m => `<option value="${m.id}" ${dr.mem == m.id ? "selected" : ""}>${esc(m.icon)} ${esc(m.name)}</option>`).join("")}</select></div>` : `<div></div>`}</div><button class="btn" style="margin-top:16px" onclick="saveAcc()">Save</button>${dr.id ? `<button class="btn bad" style="margin-top:8px" onclick="delAcc(this)">Delete account</button>` : ""}`); }
-function saveAcc() { const n = (dr.name || "").trim(); if (!n) return; if (dr.id) S.accs = S.accs.map(a => a.id == dr.id ? { id: a.id, name: n, icon: dr.icon || "🏦", mem: dr.mem || a.mem } : a); else S.accs.push({ id: uid(), name: n, icon: dr.icon || "🏦", mem: dr.mem || S.mems[0].id }); sheet = null; save(); toast("Saved"); render(); }
+function openAcc(id) { const a = S.accs.find(x => x.id == id); dr = a ? { ...a } : { name: "", icon: "🏦", mem: dm(), tradeCode: "" }; sheet = "acc"; render(); }
+function vAcc() { return sheetWrap(dr.id ? "Edit account" : "New account", `<label>Account name</label><input value="${esc(dr.name)}" oninput="dr.name=this.value"><div class="grid2"><div><label>Icon (emoji)</label><input value="${esc(dr.icon)}" maxlength="4" oninput="dr.icon=this.value"></div>${S.mems.length > 1 ? `<div><label>Owner</label><select onchange="dr.mem=+this.value">${S.mems.map(m => `<option value="${m.id}" ${dr.mem == m.id ? "selected" : ""}>${esc(m.icon)} ${esc(m.name)}</option>`).join("")}</select></div>` : `<div></div>`}</div><label>Broker / Trade Code (for Zerodha CSV auto-match)</label><input placeholder="e.g. AB1234" style="text-transform:uppercase" value="${esc(dr.tradeCode || "")}" oninput="dr.tradeCode=this.value.toUpperCase()"><div class="sub" style="margin-top:4px;font-size:10.5px">Each member's Zerodha ID maps uploaded CSV tradebooks to the right account automatically.</div><button class="btn" style="margin-top:16px" onclick="saveAcc()">Save</button>${dr.id ? `<button class="btn bad" style="margin-top:8px" onclick="delAcc(this)">Delete account</button>` : ""}`); }
+function saveAcc() { const n = (dr.name || "").trim(); if (!n) return; const tc = (dr.tradeCode || "").trim().toUpperCase(); if (dr.id) S.accs = S.accs.map(a => a.id == dr.id ? { id: a.id, name: n, icon: dr.icon || "🏦", mem: dr.mem || a.mem, tradeCode: tc } : a); else S.accs.push({ id: uid(), name: n, icon: dr.icon || "🏦", mem: dr.mem || S.mems[0].id, tradeCode: tc }); sheet = null; save(); toast("Saved"); render(); }
 function delAcc(b) { if (!b.dataset.c) { b.dataset.c = 1; b.textContent = "Tap again"; return; } const ids = S.holds.filter(h => h.acc == dr.id).map(h => h.id); S.holds = S.holds.filter(h => h.acc != dr.id); S.snaps.forEach(s => ids.forEach(i => delete s.v[i])); S.accs = S.accs.filter(a => a.id != dr.id); sheet = null; save(); render(); }
 
 function openMem(id) { const m = S.mems.find(x => x.id == id); dr = m ? { ...m } : { name: "", icon: "🙂" }; sheet = "mem"; render(); }
@@ -3010,8 +3261,12 @@ function syncDividends() {
       evs.forEach(ev => {
         const dup = (S.cf || []).some(c => c.type === "dividend" && c.hid == h.id && c.d === ev.d);
         if (!dup) {
-          const gross = Math.round(ev.perShare * h.units * 100) / 100;
-          items.push({ sel: true, hid: h.id, name: h.name, ticker: h.ticker.toUpperCase(), d: ev.d, perShare: ev.perShare, qty: h.units, gross, mem: accMem(h.acc) || dm() });
+          const hasTrades = (S.trades || []).some(tr => tr.acc == h.acc && (tr.ticker || "").toUpperCase() === h.ticker.toUpperCase());
+          const eligQty = hasTrades ? eligibleQtyOnExDate(h.acc, h.ticker, ev.d) : h.units;
+          if (hasTrades && eligQty <= 0) return;
+          const gross = Math.round(ev.perShare * eligQty * 100) / 100;
+          const settleTag = ev.d < "2023-01-27" ? "T+2" : "T+1";
+          items.push({ sel: true, hid: h.id, name: h.name, ticker: h.ticker.toUpperCase(), d: ev.d, perShare: ev.perShare, qty: eligQty, gross, mem: accMem(h.acc) || dm(), fifo: hasTrades, settle: settleTag });
         }
       });
     });
@@ -3022,7 +3277,7 @@ function syncDividends() {
 }
 function vDivSync() {
   const list = dr.items || [];
-  if (!list.length) return sheetWrap("Sync Dividends", `<div class="muted-box" style="text-align:center;padding:18px">No new dividends found in the past 12 months for your tracked tickers.</div><button class="btn alt" style="margin-top:12px" onclick="sheet=null;render()">Done</button>`);
+  if (!list.length) return sheetWrap("Sync Dividends", `<div class="muted-box" style="text-align:center;padding:18px">No new eligible dividends found for your tracked tickers &amp; trade dates.</div><button class="btn alt" style="margin-top:12px" onclick="sheet=null;render()">Done</button>`);
   return sheetWrap("Review & Import Dividends", `
     <div class="muted-box" style="margin-bottom:8px">Fetched from Yahoo Finance. Uncheck any dividend where you bought shares <b>after</b> the ex-dividend date.</div>
     <div class="row" style="margin-bottom:8px">
