@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Net Worth">
 <!-- CUSTOM LOGO: Set CUSTOM_LOGO_URL in the script config below (or replace these hrefs with ./logo.png) -->
-<link id="favIcon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23cdb4db'/%3E%3Cstop offset='.5' stop-color='%23a2d2ff'/%3E%3Cstop offset='1' stop-color='%23ffc8dd'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Cpath d='M16 42l10-11 8 7 14-16' fill='none' stroke='%230f172a' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='48' cy='22' r='4' fill='%230f172a'/%3E%3C/svg%3E">
-<link id="appleIcon" rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23cdb4db'/%3E%3Cstop offset='.5' stop-color='%23a2d2ff'/%3E%3Cstop offset='1' stop-color='%23ffc8dd'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='180' height='180' rx='40' fill='url(%23g)'/%3E%3Cpath d='M44 118l28-31 23 20 41-46' fill='none' stroke='%230f172a' stroke-width='14' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='136' cy='61' r='11' fill='%230f172a'/%3E%3C/svg%3E">
+<link id="favIcon" rel="icon" type="image/png" href="./logo.png">
+<link id="appleIcon" rel="apple-touch-icon" href="./logo.png">
 <link rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%22Net%20Worth%20OS%22%2C%22short_name%22%3A%22Net%20Worth%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f5f7fc%22%2C%22theme_color%22%3A%22%23a2d2ff%22%7D">
 <style>
 :root{
@@ -85,7 +85,7 @@ body{
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 @media(min-width:680px){.bento-home{grid-template-columns:1.35fr 1fr;align-items:stretch}}
-@media(max-width:420px){.grid3{grid-template-columns:1fr 1fr}}
+@media(max-width:420px){.grid3{grid-template-columns:repeat(3,1fr);gap:6px}.grid3 .kpi{padding:8px 9px}}
 
 .hero{
   background:
@@ -256,7 +256,7 @@ nav button.mid{flex:none;margin:0 6px;background:var(--ink);color:#fff;width:42p
 <script>
 // ========== GITHUB PAGES + CUSTOM LOGO CONFIG ==========
 const API_URL = "";          // Paste your deployed Google Apps Script Web App URL (ends in /exec)
-const CUSTOM_LOGO_URL = "";  // Put your logo URL or repo file path here (e.g. "./logo.png")
+const CUSTOM_LOGO_URL = "./logo.png";  // Just upload logo.png next to index.html on GitHub
 // =======================================================
 function getApiUrl() {
   try { return (localStorage.getItem("nw_api_url") || API_URL || "").trim(); } catch (e) { return (API_URL || "").trim(); }
@@ -271,7 +271,7 @@ function applyCustomLogo() {
   if (fav) { fav.removeAttribute("type"); fav.href = CUSTOM_LOGO_URL; }
   if (app) app.href = CUSTOM_LOGO_URL;
   const lg = document.querySelector(".logo");
-  if (lg) lg.innerHTML = `<img src="${CUSTOM_LOGO_URL}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:12px">`;
+  if (lg) lg.innerHTML = `<img src="${CUSTOM_LOGO_URL}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:12px" onerror="this.remove()">`;
 }
 const IC = {
   home:`<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>`,
@@ -869,14 +869,24 @@ function srv(fn, a) {
   }
   const url = getApiUrl();
   if (!url) return Promise.reject(new Error("Google Sheet API URL not configured"));
-  return fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ fn, arg: a === undefined ? null : a, token: getApiToken() }),
-    redirect: "follow"
-  })
-    .then(r => r.json())
-    .then(j => { if (j && j.ok) return j.data; throw new Error((j && j.error) || "API error"); });
+  const tok = getApiToken();
+  const req = (fn === "load" && (a === undefined || a === null))
+    ? fetch(url + (url.includes("?") ? "&" : "?") + "api=1&fn=load&token=" + encodeURIComponent(tok) + "&_t=" + Date.now(), { method: "GET", redirect: "follow" })
+    : fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ fn, arg: a === undefined ? null : a, token: tok }),
+        redirect: "follow"
+      });
+  return req
+    .then(async r => {
+      const txt = await r.text();
+      let j;
+      try { j = JSON.parse(txt); }
+      catch (e) { throw new Error("Server returned non-JSON (check Web App deployed as 'Anyone' & updated /exec URL)"); }
+      if (j && j.ok) return j.data;
+      throw new Error((j && j.error) || "API error");
+    });
 }
 function save() { try { localStorage.setItem("nw1", JSON.stringify(S)); } catch (e) {} schedule(); }
 function schedule() { if (!ready) return; st("Saving…", "warn"); clearTimeout(tm); tm = setTimeout(flush, 750); }
@@ -926,7 +936,7 @@ function pull() {
     if (S.holds.some(h => h.type === "gold" || h.type === "sgb")) getRate(0);
     if (S.holds.some(h => h.type === "mf" && h.mfCode)) getMFNavs(0);
     if (S.holds.some(h => (h.type === "stock" || h.type === "goldetf") && h.ticker)) getStockPrices(0);
-  }).catch(() => st("Offline · cached", "warn"));
+  }).catch(err => { const msg = (err && err.message) ? err.message : "Offline · cached"; st(msg.slice(0, 34), "err"); console.error("Sync error:", msg); if (msg.toLowerCase().includes("security code")) toast("Wrong Security Code in Settings"); else if (msg.toLowerCase().includes("non-json")) toast("Check Web App URL & Anyone access"); });
 }
 function getRate(m) {
   if (!GS) { if (m) toast("Connect Google Sheet for live rates"); return Promise.resolve(); }
