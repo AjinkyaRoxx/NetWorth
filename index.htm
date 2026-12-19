@@ -2146,6 +2146,7 @@ function vHold() {
 
     ${!loan && !fdT && !sch ? `<label>Purchase price / cost (optional)</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.cost || "")}" oninput="dr.cost=this.value">` : ""}
     <button class="btn" style="margin-top:16px" onclick="saveHold()">Save</button>
+    ${(stk || mf) && dr.id ? renderHoldTradeHistory(dr) : ""}
     ${dr.id && !loan ? `<button type="button" class="btn pastel" style="margin-top:8px" onclick="openTransfer(${dr.id})">${ic("users", 15)} Transfer to Member / Account</button>` : ""}
     ${dr.id ? `<button class="btn bad" style="margin-top:8px" onclick="delHold(this)">Delete</button>` : ""}`);
 }
@@ -3189,6 +3190,142 @@ function splitsForHolding(ticker, accId) {
   let minD = trs[0].d, maxD = trs[0].d;
   trs.forEach(tr => { if (tr.d < minD) minD = tr.d; if (tr.d > maxD) maxD = tr.d; });
   return evs.filter(ev => ev && ev.d && ev.d >= minD && ev.d <= maxD);
+}
+
+function holdingTradesList(h) {
+  if (!h || !h.id) return [];
+  if (h.type === "mf") {
+    return (S.mfTrades || []).filter(tr => tr.acc == h.acc && ((h.mfCode && tr.mfCode && tr.mfCode === h.mfCode) || normFundName(tr.fundName) === normFundName(h.name)))
+      .slice().sort((a, b) => a.d < b.d ? 1 : (a.d > b.d ? -1 : 0));
+  }
+  const bt = baseTicker(h.ticker || h.name);
+  return (S.trades || []).filter(tr => tr.acc == h.acc && bt && baseTicker(tr.symbol || tr.ticker) === bt)
+    .slice().sort((a, b) => a.d < b.d ? 1 : (a.d > b.d ? -1 : 0));
+}
+
+function startEditHoldTrade(tid, isMf) {
+  if (tid === "new") {
+    dr.editTrade = { id: null, isMf: !!isMf, d: TK, side: "buy", qty: "", price: "", note: "" };
+  } else {
+    const arr = isMf ? (S.mfTrades || []) : (S.trades || []);
+    const tr = arr.find(x => x.id == tid);
+    if (!tr) return;
+    dr.editTrade = {
+      id: tr.id, isMf: !!isMf, d: tr.d || TK, side: tr.side || "buy",
+      qty: isMf ? (tr.units || "") : (tr.qty || ""),
+      price: isMf ? (tr.nav || "") : (tr.price || ""),
+      note: tr.tradeId || ""
+    };
+  }
+  render();
+}
+
+function syncDrFromHold() {
+  if (!dr.id) return;
+  const fresh = S.holds.find(x => x.id == dr.id);
+  if (fresh) { dr.units = fresh.units; dr.cost = fresh.cost; }
+}
+
+function saveHoldTrade() {
+  const et = dr.editTrade;
+  if (!et || !dr.id) return;
+  const d = String(et.d || "").trim();
+  const side = et.side === "sell" ? "sell" : "buy";
+  const qty = parseFloat(et.qty) || 0;
+  const price = parseFloat(et.price);
+  if (!d || qty <= 0 || isNaN(price) || price < 0) { toast("Enter valid date, qty > 0, and price >= 0"); return; }
+  const acc = S.accs.find(a => a.id == dr.acc);
+  if (et.isMf) {
+    if (!Array.isArray(S.mfTrades)) S.mfTrades = [];
+    const amt = Math.round(qty * price * 100) / 100;
+    if (et.id) {
+      const tr = S.mfTrades.find(x => x.id == et.id);
+      if (tr) { tr.d = d; tr.side = side; tr.units = qty; tr.nav = price; tr.amt = amt; if (et.note !== undefined) tr.tradeId = et.note; }
+    } else {
+      S.mfTrades.push({
+        id: uid(), acc: dr.acc, mem: acc ? acc.mem : dm(), tradeCode: acc ? (acc.tradeCode || "") : "",
+        d, fundName: dr.name, mfCode: dr.mfCode || "", isin: "", side, units: qty, nav: price, amt, tradeId: et.note || "MANUAL"
+      });
+    }
+    rebuildMFHoldingsFromTrades(dr.acc);
+  } else {
+    if (!Array.isArray(S.trades)) S.trades = [];
+    const tk = String(dr.ticker || ("NSE:" + baseTicker(dr.name))).trim().toUpperCase();
+    const sym = baseTicker(tk);
+    const ex = tk.startsWith("BSE:") || tk.startsWith("BOM:") ? "BSE" : "NSE";
+    if (et.id) {
+      const tr = S.trades.find(x => x.id == et.id);
+      if (tr) { tr.d = d; tr.side = side; tr.qty = qty; tr.price = price; if (et.note !== undefined) tr.tradeId = et.note; }
+    } else {
+      S.trades.push({
+        id: uid(), acc: dr.acc, mem: acc ? acc.mem : dm(), tradeCode: acc ? (acc.tradeCode || "") : "",
+        d, exchange: ex, symbol: sym, ticker: tk, side, qty, price, isin: "", tradeId: et.note || "MANUAL"
+      });
+    }
+    rebuildHoldingsFromTrades(dr.acc);
+  }
+  dr.editTrade = null;
+  syncDrFromHold();
+  save(); toast("Trade saved · FIFO rebuilt"); render();
+}
+
+function delHoldTrade(tid, isMf) {
+  if (!confirm("Delete this trade row and rebuild FIFO?")) return;
+  if (isMf) {
+    S.mfTrades = (S.mfTrades || []).filter(x => x.id != tid);
+    rebuildMFHoldingsFromTrades(dr.acc);
+  } else {
+    S.trades = (S.trades || []).filter(x => x.id != tid);
+    rebuildHoldingsFromTrades(dr.acc);
+  }
+  syncDrFromHold();
+  save(); toast("Trade deleted · FIFO rebuilt"); render();
+}
+
+function renderHoldTradeHistory(h) {
+  if (!h || !h.id || (h.type !== "stock" && h.type !== "goldetf" && h.type !== "mf")) return "";
+  const isMf = h.type === "mf";
+  const list = holdingTradesList(h);
+  const et = dr.editTrade;
+  const formHtml = et ? `<div class="muted-box" style="margin:8px 0;padding:8px;background:#f8fafc;border:1px solid var(--line)">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div><label style="margin:0 0 2px;font-size:10px">Date</label><input type="date" style="margin:0;padding:5px;font-size:12px" value="${esc(et.d)}" oninput="dr.editTrade.d=this.value"></div>
+      <div><label style="margin:0 0 2px;font-size:10px">Type</label><select style="margin:0;padding:5px;font-size:12px" onchange="dr.editTrade.side=this.value"><option value="buy" ${et.side==="buy"?"selected":""}>BUY</option><option value="sell" ${et.side==="sell"?"selected":""}>SELL</option></select></div>
+      <div><label style="margin:0 0 2px;font-size:10px">${isMf?"Units":"Qty"}</label><input type="number" step="any" inputmode="decimal" style="margin:0;padding:5px;font-size:12px" value="${esc(et.qty)}" oninput="dr.editTrade.qty=this.value"></div>
+      <div><label style="margin:0 0 2px;font-size:10px">${isMf?"NAV":"Price"} (0 = bonus/split)</label><input type="number" step="any" inputmode="decimal" style="margin:0;padding:5px;font-size:12px" value="${esc(et.price)}" oninput="dr.editTrade.price=this.value"></div>
+    </div>
+    <div style="margin-top:6px"><label style="margin:0 0 2px;font-size:10px">Tag / Trade ID (optional: IPO, BONUS, SPLIT)</label><input type="text" style="margin:0;padding:5px;font-size:12px" value="${esc(et.note)}" oninput="dr.editTrade.note=this.value"></div>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <button type="button" class="btn" style="padding:6px;font-size:12px;margin:0" onclick="saveHoldTrade()">Save trade</button>
+      <button type="button" class="btn alt" style="padding:6px;font-size:12px;margin:0" onclick="dr.editTrade=null;render()">Cancel</button>
+    </div>
+  </div>` : "";
+  const rowsHtml = list.length ? list.map(tr => {
+    const q = isMf ? (+tr.units || 0) : (+tr.qty || 0);
+    const p = isMf ? (+tr.nav || 0) : (+tr.price || 0);
+    const val = isMf ? (+tr.amt || q * p) : (q * p);
+    const isBuy = tr.side !== "sell";
+    const tag = tr.tradeId && /^IPO$|^BONUS$|^SPLIT$|^MANUAL$|^CAS/i.test(String(tr.tradeId)) ? ` <span style="font-size:9px;color:var(--muted)">${esc(String(tr.tradeId).slice(0,8))}</span>` : "";
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--line);font-size:11px">
+      <div style="min-width:0">
+        <div><span class="num" style="color:var(--muted)">${esc(tr.d)}</span> <b style="font-size:10px;color:${isBuy?"var(--ok)":"var(--bad)"}">${isBuy?"BUY":"SELL"}</b>${tag}</div>
+        <div class="num" style="font-weight:600">${fmtQty(q)} @ ${fmt2(p)} <span style="color:var(--muted);font-weight:400">· ${S.cur}${fmt2(val)}</span></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button type="button" style="background:none;border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-size:10.5px;cursor:pointer;color:var(--ink)" onclick="startEditHoldTrade('${tr.id}',${isMf})">Edit</button>
+        <button type="button" style="background:none;border:none;color:var(--bad);font-size:14px;font-weight:700;cursor:pointer;padding:0 4px" onclick="delHoldTrade('${tr.id}',${isMf})">×</button>
+      </div>
+    </div>`;
+  }).join("") : `<div class="sub" style="padding:8px 0">No imported trades yet. Tap <b>+ Add</b> to log a buy, IPO, bonus, or split.</div>`;
+
+  return `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <b style="font-size:12.5px">Buy / Sell History (${list.length})</b>
+      <button type="button" class="chip-btn" style="padding:3px 9px;font-size:11px" onclick="startEditHoldTrade('new',${isMf})">+ Add</button>
+    </div>
+    ${formHtml}
+    <div style="max-height:280px;overflow-y:auto">${rowsHtml}</div>
+  </div>`;
 }
 
 const fmt2 = n => (+n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
