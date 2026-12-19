@@ -645,7 +645,10 @@ function calcLoan(h, asOfStr = TK) {
     nextEmiDate: emi > 0 ? ymd(nextDate) : "", monthsLeft, payoffDate, remInt,
     totalDisb, sanctioned, undisbursed: sanctioned > 0 ? Math.max(0, sanctioned - totalDisb) : 0,
     origTenure, elapsedMonths, expectedTotalTenure, tenureDelta,
-    totalPrepaid, totalIntPaid, emi, emiDay
+    totalPrepaid, totalIntPaid, totalPrinPaid: Math.max(0, totalDisb - outstanding),
+    totalPaid: Math.max(0, totalDisb - outstanding) + totalIntPaid,
+    totalTenureInt: totalIntPaid + remInt,
+    emi, emiDay
   };
 }
 const fmtMo = m => m >= 12 ? Math.floor(m / 12) + "y " + (m % 12) + "m" : m + "m";
@@ -1325,6 +1328,7 @@ function vLiabilities() {
       <div class="muted-box" style="margin-top:8px;font-size:12px;display:grid;gap:4px">
         ${ln.sanctioned > 0 ? `<div class="row"><span>Disbursed: <b>${fc(ln.totalDisb)}</b></span><span style="color:${ln.undisbursed > 0 ? "var(--warn)" : "var(--ok)"};font-weight:650">${ln.undisbursed > 0 ? "Pending to disb: " + fc(ln.undisbursed) : "Fully disbursed"}</span></div>` : ""}
         <div class="row"><span>Daily-reducing Int: <b>${fc(ln.monthlyInt)}/mo</b></span><span>Prin: <b>${fc(ln.monthlyPrin)}/mo</b></span></div>
+        <div class="row" style="flex-wrap:wrap;gap:4px"><span>Paid till today: <b>Prin ${fc(ln.totalPrinPaid)}</b> · <b>Int ${fc(ln.totalIntPaid)}</b></span><span>Full Int: <b>${fc(ln.totalTenureInt)}</b></span></div>
         <div class="row">
           <span>${ln.monthsLeft > 0 ? `Left: <b>${fmtMo(ln.monthsLeft)}</b> · Ends <b>${fdMY(ln.payoffDate)}</b>` : (ln.outstanding <= 1 ? "Closed" : "EMI too low for RoI")}</span>
           ${ln.origTenure > 0 && ln.monthsLeft > 0 ? `<span style="color:${ln.tenureDelta <= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${ln.tenureDelta <= 0 ? fmtMo(-ln.tenureDelta) + " saved" : "+" + fmtMo(ln.tenureDelta) + " ext."}</span>` : (ln.totalPrepaid > 0 ? `<span style="color:var(--ok)">Prepaid ${fc(ln.totalPrepaid)}</span>` : "")}
@@ -2496,6 +2500,8 @@ function renderLoanSimRes(ln) {
     <div class="row"><span class="kpi-label">Interest Saved</span><b class="num" style="font-size:19px;color:var(--ok)">${fm(sim.intSaved)}</b></div>
     <div class="row" style="margin-top:6px;font-size:12.5px"><span>Tenure Saved</span><b style="color:var(--ok)">${fmtMo(sim.moSaved)} (${sim.baseMo} → ${sim.simMo} mo)</b></div>
     <div class="row" style="margin-top:4px;font-size:12.5px"><span>New Payoff Date</span><b>${sim.paidOffNow ? "Closed today" : fdMY(sim.simEnd)} <span class="sub">(was ${fdMY(sim.baseEnd)})</span></b></div>
+    <div class="row" style="margin-top:4px;font-size:12px"><span>Remaining Interest</span><span class="num"><b>${fc(sim.simInt)}</b> <span class="sub">(was ${fc(sim.baseInt)})</span></span></div>
+    <div class="row" style="margin-top:4px;font-size:12px"><span>Entire Tenure Int</span><span class="num"><b>${fc((ln.totalIntPaid || 0) + sim.simInt)}</b> <span class="sub">(was ${fc((ln.totalIntPaid || 0) + sim.baseInt)})</span></span></div>
   </div>`;
 }
 function updLoanSim() {
@@ -2529,6 +2535,8 @@ function vLoanDet() {
       <div class="muted-box" style="margin-bottom:10px">
         <div class="row"><span>Outstanding today</span><b class="num">${fm(ln.outstanding)}</b></div>
         <div class="row" style="margin-top:3px"><span>Current EMI · RoI</span><b class="num">${fm(ln.emi)} · ${ln.activeRate}% p.a.</b></div>
+        <div class="row" style="margin-top:3px;font-size:11.5px"><span>Paid till today</span><span class="num">Prin <b>${fc(ln.totalPrinPaid)}</b> · Int <b>${fc(ln.totalIntPaid)}</b></span></div>
+        <div class="row" style="margin-top:3px;font-size:11.5px"><span>Est. Total Int (full tenure)</span><b class="num">${fm(ln.totalTenureInt)}</b></div>
       </div>
       <label>One-time Lump Sum Prepayment (${esc(S.cur)})</label>
       <input id="simLumpIn" type="number" step="any" inputmode="decimal" placeholder="0" value="${dr.lump || ""}" oninput="dr.lump=this.value;updLoanSim()">
@@ -2614,6 +2622,13 @@ function vLoanDet() {
         <div class="row"><span>Balance on <b>${fd(dr.asOf || TK)}</b></span><b class="num" style="font-size:15px">${fm(asOfLn.outstanding)}</b></div>
         <div class="sub" style="margin-top:2px">Principal: ${fm(asOfLn.principalBal)} · Unposted int: ${fm(asOfLn.unpostedInt)} · RoI: ${asOfLn.activeRate}%</div>
       </div>` : ""}
+    </div>
+    <div class="card" style="margin-bottom:10px">
+      <div class="kpi-label" style="margin-bottom:6px">Lifetime &amp; Full Tenure Summary</div>
+      <div class="row" style="font-size:12.5px"><span>Principal paid till today</span><b class="num" style="color:var(--ok)">${fm(ln.totalPrinPaid)}</b></div>
+      <div class="row" style="margin-top:4px;font-size:12.5px"><span>Interest paid till today</span><b class="num">${fm(ln.totalIntPaid)}</b></div>
+      <div class="row" style="margin-top:4px;font-size:12.5px"><span>Projected remaining interest</span><b class="num">${fm(ln.remInt)}</b></div>
+      <div class="row" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:13px"><b>Total Interest (Entire Tenure)</b><b class="num" style="color:var(--bad)">${fm(ln.totalTenureInt)}</b></div>
     </div>
     <div class="sec-h" style="margin-top:4px"><h2>FY Tax Summary (Sec 24b &amp; 80C)</h2></div>
     <div class="card">
