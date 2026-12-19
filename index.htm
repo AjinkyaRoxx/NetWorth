@@ -554,7 +554,8 @@ function calcSGB(h) {
 function calcLoan(h, asOfStr = TK) {
   const disb = (Array.isArray(h.disb) ? h.disb : []).filter(x => x && x.d && +x.a > 0).slice().sort((a, b) => a.d < b.d ? -1 : 1);
   if (!disb.length) return null;
-  const rates = (Array.isArray(h.loanRates) && h.loanRates.length ? h.loanRates : (h.rate > 0 ? [{ d: disb[0].d, r: +h.rate }] : [])).slice().sort((a, b) => a.d < b.d ? -1 : 1);
+  const rates = (Array.isArray(h.loanRates) ? h.loanRates : []).filter(x => x && x.d && +x.r > 0).slice().sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  if (!rates.length && h.rate > 0) rates.push({ d: disb[0].d, r: +h.rate });
   const prepays = (Array.isArray(h.prepays) ? h.prepays : []).filter(x => x && x.d && +x.a > 0);
   const emi = +h.emi || 0, emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
 
@@ -1322,6 +1323,7 @@ function vLiabilities() {
         ${ln.nextEmiDate ? `<span>Next EMI: <b>${fdShort(ln.nextEmiDate)}</b></span>` : ""}
       </div>
       <div class="muted-box" style="margin-top:8px;font-size:12px;display:grid;gap:4px">
+        ${ln.sanctioned > 0 ? `<div class="row"><span>Disbursed: <b>${fc(ln.totalDisb)}</b></span><span style="color:${ln.undisbursed > 0 ? "var(--warn)" : "var(--ok)"};font-weight:650">${ln.undisbursed > 0 ? "Pending to disb: " + fc(ln.undisbursed) : "Fully disbursed"}</span></div>` : ""}
         <div class="row"><span>Daily-reducing Int: <b>${fc(ln.monthlyInt)}/mo</b></span><span>Prin: <b>${fc(ln.monthlyPrin)}/mo</b></span></div>
         <div class="row">
           <span>${ln.monthsLeft > 0 ? `Left: <b>${fmtMo(ln.monthsLeft)}</b> · Ends <b>${fdMY(ln.payoffDate)}</b>` : (ln.outstanding <= 1 ? "Closed" : "EMI too low for RoI")}</span>
@@ -1878,6 +1880,10 @@ function addRow(key, obj) { if (!Array.isArray(dr[key])) dr[key] = []; dr[key].p
 function remRow(key, i) { dr[key].splice(i, 1); render(); }
 
 function vHold() {
+  if (dr.disb) dr.disb = sortByDate(dr.disb);
+  if (dr.loanRates) dr.loanRates = sortByDate(dr.loanRates);
+  if (dr.prepays) dr.prepays = sortByDate(dr.prepays);
+  if (dr.contribs) dr.contribs = sortByDate(dr.contribs);
   const tp = dr.type, gold = tp === "gold", sgb = tp === "sgb", loan = tp === "loan", nps = tp === "nps";
   const mf = tp === "mf", stk = tp === "stock" || tp === "goldetf", fdT = tp === "fd", sch = tp === "ppf" || tp === "ssy" || tp === "epf";
   const rate = r24();
@@ -1912,17 +1918,17 @@ function vHold() {
 
     : sch ? `<div class="grid2"><div><label>Balance as on date</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.anchorBal || dr.cost || "")}" oninput="dr.anchorBal=this.value;dr.cost=this.value"></div><div><label>As-on date</label><div class="date-wrap"><input type="date" value="${esc(dr.startDate || "")}" oninput="dr.startDate=this.value"></div></div></div>${schPrev ? `<div class="muted-box" style="margin-top:8px">Auto value today: <b class="num">${fm(schPrev.total)}</b><br><span class="sub">Compounded: ${fm(schPrev.balance)} · FY (${schPrev.activeRate}%): +${fm(schPrev.accrued)}</span></div>` : `<div class="muted-box" style="margin-top:8px">Uses <b>${tp.toUpperCase()} Rate History</b> in Settings automatically.</div>`}
     <div class="row" style="margin-top:12px"><label style="margin:0">Contributions</label><button class="btn alt sm" type="button" onclick="addRow('contribs',{d:TK,a:''})">${ic("plus", 12, 2.3)} Deposit</button></div>
-    ${(dr.contribs || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" oninput="dr.contribs[${i}].d=this.value"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.contribs[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('contribs',${i})">${ic("trash",13)}</button></div>`).join("")}`
+    ${(dr.contribs || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.contribs[${i}].d=this.value;dr.contribs=sortByDate(dr.contribs);render()"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.contribs[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('contribs',${i})">${ic("trash",13)}</button></div>`).join("")}`
 
     : loan ? `${lnPrev ? `<div class="muted-box" style="margin-bottom:8px"><b>Outstanding (daily reducing): ${fm(lnPrev.outstanding)}</b><br><span class="sub">RoI ${lnPrev.activeRate}% · Int ${fc(lnPrev.monthlyInt)}/mo · Prin ${fc(lnPrev.monthlyPrin)}/mo${lnPrev.unpostedInt > 1 ? " · Unposted int " + fc(lnPrev.unpostedInt) : ""}${lnPrev.monthsLeft > 0 ? "<br>Expected tenure: <b>" + fmtMo(lnPrev.expectedTotalTenure) + "</b> (" + fmtMo(lnPrev.monthsLeft) + " left, ends " + fdMY(lnPrev.payoffDate) + ")" : ""}${lnPrev.origTenure > 0 && lnPrev.monthsLeft > 0 ? (lnPrev.tenureDelta <= 0 ? " · <b style='color:var(--ok)'>" + fmtMo(-lnPrev.tenureDelta) + " saved</b>" : " · <b style='color:var(--bad)'>+" + fmtMo(lnPrev.tenureDelta) + " extended</b>") : ""}</span></div>` : ""}
     <div class="grid2"><div><label>Sanctioned amount</label><input type="number" step="any" inputmode="decimal" placeholder="e.g. 3000000" value="${esc(dr.sanctioned || "")}" oninput="dr.sanctioned=this.value"></div><div><label>Original tenure (mo)</label><input type="number" min="1" max="480" placeholder="e.g. 240" value="${esc(dr.origTenure || "")}" oninput="dr.origTenure=this.value"></div></div>
     <div class="grid2"><div><label>Monthly EMI</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.emi || "")}" oninput="dr.emi=this.value"></div><div><label>EMI Day (1–28)</label><input type="number" min="1" max="28" value="${esc(dr.emiDay || 5)}" oninput="dr.emiDay=this.value"></div></div>
     <div class="row" style="margin-top:12px"><label style="margin:0">Disbursements (date-wise)</label><button class="btn alt sm" type="button" onclick="addRow('disb',{d:TK,a:''})">${ic("plus",12,2.3)} Tranche</button></div>
-    ${(dr.disb || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" oninput="dr.disb[${i}].d=this.value"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.disb[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('disb',${i})">${ic("trash",13)}</button></div>`).join("")}
+    ${(dr.disb || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.disb[${i}].d=this.value;dr.disb=sortByDate(dr.disb);render()"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.disb[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('disb',${i})">${ic("trash",13)}</button></div>`).join("")}
     <div class="row" style="margin-top:12px"><label style="margin:0">RoI % History (floating changes)</label><button class="btn alt sm" type="button" onclick="addRow('loanRates',{d:TK,r:''})">${ic("plus",12,2.3)} Rate</button></div>
-    ${(dr.loanRates || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" oninput="dr.loanRates[${i}].d=this.value"></div><input type="number" step="0.05" placeholder="RoI %" value="${esc(c.r||"")}" oninput="dr.loanRates[${i}].r=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('loanRates',${i})">${ic("trash",13)}</button></div>`).join("")}
+    ${(dr.loanRates || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.loanRates[${i}].d=this.value;dr.loanRates=sortByDate(dr.loanRates);render()"></div><input type="number" step="0.05" placeholder="RoI %" value="${esc(c.r||"")}" oninput="dr.loanRates[${i}].r=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('loanRates',${i})">${ic("trash",13)}</button></div>`).join("")}
     <div class="row" style="margin-top:12px"><label style="margin:0">Prepayments (extra principal)</label><button class="btn alt sm" type="button" onclick="addRow('prepays',{d:TK,a:''})">${ic("plus",12,2.3)} Prepay</button></div>
-    ${(dr.prepays || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" oninput="dr.prepays[${i}].d=this.value"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.prepays[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('prepays',${i})">${ic("trash",13)}</button></div>`).join("")}
+    ${(dr.prepays || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.prepays[${i}].d=this.value;dr.prepays=sortByDate(dr.prepays);render()"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.prepays[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('prepays',${i})">${ic("trash",13)}</button></div>`).join("")}
     <label>Manual balance (only if no disbursements added)</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.val)}" oninput="dr.val=this.value">`
 
     : `<label>Current value</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.val)}" oninput="dr.val=this.value">`}
@@ -1932,6 +1938,7 @@ function vHold() {
     ${dr.id && !loan ? `<button type="button" class="btn pastel" style="margin-top:8px" onclick="openTransfer(${dr.id})">${ic("users", 15)} Transfer to Member / Account</button>` : ""}
     ${dr.id ? `<button class="btn bad" style="margin-top:8px" onclick="delHold(this)">Delete</button>` : ""}`);
 }
+function sortByDate(arr) { return (Array.isArray(arr) ? arr : []).slice().sort((a, b) => (a.d || "9999-99-99").localeCompare(b.d || "9999-99-99")); }
 function saveHold() {
   const n = (dr.name || "").trim(); if (!n) { toast("Enter a name"); return; }
   let acc = dr.acc;
@@ -1947,11 +1954,11 @@ function saveHold() {
     rate: parseFloat(dr.rate) || 0, mat: dr.mat || "",
     startDate: dr.startDate || "", comp: dr.comp || "q",
     anchorBal: parseFloat(dr.anchorBal) || (['fd','ppf','ssy','epf'].includes(dr.type) ? (parseFloat(dr.cost) || 0) : 0), issuePrice: parseFloat(dr.issuePrice) || 0, divPerShare: parseFloat(dr.divPerShare) || 0,
-    contribs: (dr.contribs || []).filter(c => c.d && +c.a > 0),
+    contribs: sortByDate((dr.contribs || []).filter(c => c.d && +c.a > 0)),
     sanctioned: parseFloat(dr.sanctioned) || 0, origTenure: parseInt(dr.origTenure) || 0, emi: parseFloat(dr.emi) || 0, emiDay: Math.min(28, Math.max(1, parseInt(dr.emiDay) || 5)),
-    disb: (dr.disb || []).filter(c => c.d && +c.a > 0),
-    loanRates: (dr.loanRates || []).filter(c => c.d && +c.r > 0),
-    prepays: (dr.prepays || []).filter(c => c.d && +c.a > 0)
+    disb: sortByDate((dr.disb || []).filter(c => c.d && +c.a > 0)),
+    loanRates: sortByDate((dr.loanRates || []).filter(c => c.d && +c.r > 0)),
+    prepays: sortByDate((dr.prepays || []).filter(c => c.d && +c.a > 0))
   };
   if (dr.id) S.holds = S.holds.map(x => x.id == h.id ? h : x); else S.holds.push(h);
   if (isAutoOrLive(h)) todaySnap().v[h.id] = Math.round(cur(h));
