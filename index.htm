@@ -3147,36 +3147,45 @@ function parseZerodhaMFCSV(text, fileName) {
   let hdrIdx = -1, headers = [];
   for (let i = 0; i < Math.min(20, lines.length); i++) {
     const cols = parseCSVLine(lines[i]).map(c => c.toLowerCase().replace(/[^a-z0-9_]/g, ""));
-    if ((cols.includes("symbol") || cols.includes("scheme_name") || cols.includes("schemename") || cols.includes("fund")) && (cols.includes("trade_date") || cols.includes("tradedate") || cols.includes("date")) && (cols.includes("quantity") || cols.includes("units"))) {
+    if ((cols.includes("symbol") || cols.includes("fund_name") || cols.includes("fundname") || cols.includes("scheme_name") || cols.includes("schemename") || cols.includes("scheme") || cols.includes("fund")) && (cols.includes("trade_date") || cols.includes("tradedate") || cols.includes("date")) && (cols.includes("quantity") || cols.includes("units"))) {
       hdrIdx = i; headers = cols; break;
     }
   }
-  if (hdrIdx === -1) return { error: "Could not find Zerodha MF tradebook headers (symbol, trade_date, quantity, price)." };
+  if (hdrIdx === -1) return { error: "Could not find MF CSV headers (fund_name/symbol, trade_date/date, units/quantity, nav/price)." };
   const idx = (...names) => names.map(n => headers.indexOf(n)).find(i => i >= 0) ?? -1;
-  const iSym = idx("symbol", "scheme_name", "schemename", "fund"),
+  const iSym = idx("fund_name", "fundname", "symbol", "scheme_name", "schemename", "scheme", "fund"),
         iDate = idx("trade_date", "tradedate", "date"),
         iType = idx("trade_type", "tradetype", "type"),
-        iQty = idx("quantity", "units"),
-        iPrice = idx("price", "nav"),
+        iQty = idx("units", "quantity"),
+        iPrice = idx("nav", "price"),
         iAmt = idx("amount", "value"),
         iIsin = idx("isin"),
+        iAmfi = idx("mf_code", "mfcode", "amfi", "amficode"),
+        iFolio = idx("folio", "folio_number", "folionumber"),
         iTid = idx("trade_id", "tradeid", "order_id");
   const rows = [];
   for (let i = hdrIdx + 1; i < lines.length; i++) {
     const cols = parseCSVLine(lines[i]);
     const fundName = String(cols[iSym] || "").trim();
     const d = normDateISO(cols[iDate]);
-    const units = parseFloat(String(cols[iQty] || "").replace(/[^0-9.\-]/g, "")) || 0;
-    const nav = parseFloat(String(iPrice >= 0 ? cols[iPrice] : 0).replace(/[^0-9.\-]/g, "")) || 0;
-    const amt = iAmt >= 0 ? (parseFloat(String(cols[iAmt] || "").replace(/[^0-9.\-]/g, "")) || (units * nav)) : (units * nav);
     const sideRaw = String(cols[iType] || "buy").trim().toLowerCase();
-    const side = /sell|redeem|swp/.test(sideRaw) ? "sell" : "buy";
+    if (/stamp|stt|tds|charge|tax/.test(sideRaw)) continue;
+    const rawUnits = parseFloat(String(cols[iQty] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const units = Math.abs(rawUnits);
+    const nav = Math.abs(parseFloat(String(iPrice >= 0 ? cols[iPrice] : 0).replace(/[^0-9.\-]/g, "")) || 0);
+    const rawAmt = iAmt >= 0 ? Math.abs(parseFloat(String(cols[iAmt] || "").replace(/[^0-9.\-]/g, "")) || 0) : 0;
+    const amt = rawAmt > 0 ? rawAmt : (units * nav);
+    const side = (/sell|redeem|swp|switch.?out/.test(sideRaw) || rawUnits < 0) ? "sell" : "buy";
     if (!fundName || !d || units <= 0) continue;
+    const folio = iFolio >= 0 ? String(cols[iFolio] || "").trim() : "";
+    const rawTid = iTid >= 0 ? String(cols[iTid] || "").trim() : "";
     rows.push({
-      d, fundName, isin: iIsin >= 0 ? String(cols[iIsin] || "").trim().toUpperCase() : "",
+      d, fundName,
+      mfCode: iAmfi >= 0 ? String(cols[iAmfi] || "").trim() : "",
+      isin: iIsin >= 0 ? String(cols[iIsin] || "").trim().toUpperCase() : "",
       side, units, nav: nav > 0 ? nav : (units > 0 ? amt / units : 0),
       amt: Math.round(amt * 100) / 100,
-      tradeId: iTid >= 0 ? String(cols[iTid] || "").trim() : ""
+      tradeId: rawTid || (folio ? ("F-" + folio + "-" + d + "-" + side + "-" + units.toFixed(4)) : "")
     });
   }
   const fnMatch = String(fileName || "").toUpperCase().match(/TRADEBOOK[_-]([A-Z0-9]{4,10})[_-]/);
@@ -3375,11 +3384,11 @@ function commitTradeCSV() {
       const k = acc.id + "|" + r.d + "|" + normFundName(r.fundName) + "|" + r.side + "|" + r.units + "|" + r.nav + "|" + (r.tradeId || "");
       if (seen.has(k)) { skipped++; return; }
       seen.add(k);
-      const matchH = S.holds.find(h => h.acc == acc.id && h.type === "mf" && normFundName(h.name) === normFundName(r.fundName));
+      const matchH = S.holds.find(h => h.acc == acc.id && h.type === "mf" && ((r.mfCode && h.mfCode === r.mfCode) || normFundName(h.name) === normFundName(r.fundName)));
       S.mfTrades.push({
         id: uid(), acc: acc.id, mem: acc.mem || dm(),
         tradeCode: acc.tradeCode || dr.detectedCode || "",
-        d: r.d, fundName: r.fundName, mfCode: matchH ? (matchH.mfCode || "") : "",
+        d: r.d, fundName: r.fundName, mfCode: r.mfCode || (matchH ? (matchH.mfCode || "") : ""),
         isin: r.isin, side: r.side, units: r.units, nav: r.nav, amt: r.amt, tradeId: r.tradeId
       });
       added++;
@@ -3439,7 +3448,7 @@ function vCSVImport() {
     "<button class=\"" + (sub === "fo" ? "on" : "") + "\" onclick=\"openCSVImport('fo')\">F&amp;O</button>" +
   "</div>";
   const desc = sub === "mf"
-    ? "Export from <b>Zerodha Console → Reports → Tradebook → MF → CSV</b>. Rebuilds exact FIFO units, Avg NAV, Invested cost, <b>XIRR &amp; CAGR</b>."
+    ? "Accepts <b>Zerodha Console MF CSV</b> (Coin) or <b>CAS CSV</b> (Paytm Money / MFU via <code>cas_to_csv.py</code>). Rebuilds FIFO units, Avg NAV, Invested cost, <b>XIRR &amp; CAGR</b>."
     : sub === "fo"
     ? "Export from <b>Zerodha Console → Reports → Tradebook → F&amp;O → CSV</b>. Logs gross realized P&amp;L by FY under <b>Insights</b> (separate from Net Worth)."
     : "Export from <b>Zerodha Console → Reports → Tradebook → Equity → CSV</b>. Rebuilds FIFO lots, Avg Buy, <b>T+2/T+1 dividends</b>, and <b>XIRR &amp; CAGR</b>.";
