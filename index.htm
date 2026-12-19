@@ -367,7 +367,7 @@ const TK = ymd(new Date());
 let S = {
   cur: "₹", ccy: "INR", every: 30, adj: 0, manual: 0, exp: 0,
   goals: [], targets: {}, rates: JSON.parse(JSON.stringify(DEFAULT_RATES)),
-  sips: [], holidays: DEFAULT_HOLIDAYS.slice(), policies: [], bills: [], transfers: [], trades: [], efMonths: 6,
+  sips: [], holidays: DEFAULT_HOLIDAYS.slice(), policies: [], bills: [], transfers: [], trades: [], mfTrades: [], foTrades: [], efMonths: 6,
   mems: [], accs: [], holds: [], snaps: [], cf: []
 };
 let view = "all", RATE = null, MFNAVS = {}, STOCKS = {}, hide = false, tab = "home", wTab = "assets", cfTab = "overview", insTab = "overview", sheet = null;
@@ -400,6 +400,8 @@ function ensureMem() {
   if (!Array.isArray(S.bills)) S.bills = [];
   if (!Array.isArray(S.transfers)) S.transfers = [];
   if (!Array.isArray(S.trades)) S.trades = [];
+  if (!Array.isArray(S.mfTrades)) S.mfTrades = [];
+  if (!Array.isArray(S.foTrades)) S.foTrades = [];
   if (!S.efMonths) S.efMonths = 6;
   ensureRates();
   if (!S.mems.length) S.mems = [{ id: uid(), name: "Me", icon: "🙂" }];
@@ -1583,7 +1585,7 @@ function vCF() {
         <span>Pending: <b>${fm(sp.pendAmt)}</b> (${sp.pendCnt})</span>
       </div>
       <div class="btn-row" style="margin-top:10px">
-        <button class="btn alt sm" style="flex:1" onclick="openHolidays()">Holidays & Offs</button>
+        <button class="btn alt sm" style="flex:1" onclick="logDueSIPAllotments()">Log Due SIPs</button><button class="btn alt sm" style="flex:1" onclick="openHolidays()">Holidays & Offs</button>
         <button class="btn sm" style="flex:1" onclick="openSIP()">${ic("plus", 13, 2.3)} Add SIP</button>
       </div>
     </div>
@@ -1806,6 +1808,7 @@ function vIns() {
   <div class="sec-h" style="margin-top:2px"><h2>Actionable Insights</h2></div>
   <div class="card">${insights().map(insRow).join("") || `<div class="sub">Add holdings to unlock insights.</div>`}</div>
   ${divFYCard()}
+  ${foFYCard()}
   ${ta > 0 ? `<div class="sec-h"><h2>Allocation & Rebalancing</h2><button class="link-btn" onclick="openTargets()">Set targets ${ic("chev", 14)}</button></div>
   <div class="card"><div class="row" style="align-items:center;gap:16px;flex-wrap:wrap">
     ${donutSVG(al, 128, 18, hide ? "••••" : fc(ta), "Assets")}
@@ -3010,7 +3013,7 @@ function parseZerodhaTradeCSV(text, fileName) {
     const ex = String(iEx >= 0 ? cols[iEx] : "NSE").trim().toUpperCase() || "NSE";
     const seg = String(iSeg >= 0 ? cols[iSeg] : "EQ").trim().toUpperCase();
     if (!sym || !d || qty <= 0 || (side !== "buy" && side !== "sell")) continue;
-    if (seg && seg !== "EQ" && seg !== "MF") continue;
+    if (seg && seg !== "EQ") continue;
     rows.push({
       d, exchange: ex === "BSE" ? "BSE" : "NSE",
       symbol: sym, ticker: (ex === "BSE" ? "BSE:" : "NSE:") + sym,
@@ -3115,9 +3118,12 @@ function groupPerfStats(g) {
   let minD = null;
   g.items.forEach(h => {
     const tUp = (h.ticker || "").toUpperCase();
-    const hTrades = (S.trades || []).filter(tr => tr.acc == h.acc && (tr.ticker || "").toUpperCase() === tUp);
+    const hTrades = h.type === "mf"
+      ? (S.mfTrades || []).filter(tr => tr.acc == h.acc && ((h.mfCode && tr.mfCode && tr.mfCode === h.mfCode) || normFundName(tr.fundName) === normFundName(h.name)))
+      : (S.trades || []).filter(tr => tr.acc == h.acc && (tr.ticker || "").toUpperCase() === tUp);
     hTrades.forEach(tr => {
-      const amt = tr.side === "buy" ? -(tr.qty * tr.price) : (tr.qty * tr.price);
+      const val = h.type === "mf" ? (+tr.amt || (+tr.units * +tr.nav)) : (tr.qty * tr.price);
+      const amt = tr.side === "buy" ? -val : val;
       flows.push({ d: tr.d, amt });
       if (!minD || tr.d < minD) minD = tr.d;
     });
@@ -3134,9 +3140,205 @@ function groupPerfStats(g) {
   return { xirr, cagr, yrs };
 }
 
-function openCSVImport() {
+const normFundName = s => String(s || "").toLowerCase().replace(/direct|regular|plan|growth|option|idcw|dividend|fund|[-–—]/g, " ").replace(/\s+/g, " ").trim();
+
+function parseZerodhaMFCSV(text, fileName) {
+  const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+  let hdrIdx = -1, headers = [];
+  for (let i = 0; i < Math.min(20, lines.length); i++) {
+    const cols = parseCSVLine(lines[i]).map(c => c.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+    if ((cols.includes("symbol") || cols.includes("scheme_name") || cols.includes("schemename") || cols.includes("fund")) && (cols.includes("trade_date") || cols.includes("tradedate") || cols.includes("date")) && (cols.includes("quantity") || cols.includes("units"))) {
+      hdrIdx = i; headers = cols; break;
+    }
+  }
+  if (hdrIdx === -1) return { error: "Could not find Zerodha MF tradebook headers (symbol, trade_date, quantity, price)." };
+  const idx = (...names) => names.map(n => headers.indexOf(n)).find(i => i >= 0) ?? -1;
+  const iSym = idx("symbol", "scheme_name", "schemename", "fund"),
+        iDate = idx("trade_date", "tradedate", "date"),
+        iType = idx("trade_type", "tradetype", "type"),
+        iQty = idx("quantity", "units"),
+        iPrice = idx("price", "nav"),
+        iAmt = idx("amount", "value"),
+        iIsin = idx("isin"),
+        iTid = idx("trade_id", "tradeid", "order_id");
+  const rows = [];
+  for (let i = hdrIdx + 1; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i]);
+    const fundName = String(cols[iSym] || "").trim();
+    const d = normDateISO(cols[iDate]);
+    const units = parseFloat(String(cols[iQty] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const nav = parseFloat(String(iPrice >= 0 ? cols[iPrice] : 0).replace(/[^0-9.\-]/g, "")) || 0;
+    const amt = iAmt >= 0 ? (parseFloat(String(cols[iAmt] || "").replace(/[^0-9.\-]/g, "")) || (units * nav)) : (units * nav);
+    const sideRaw = String(cols[iType] || "buy").trim().toLowerCase();
+    const side = /sell|redeem|swp/.test(sideRaw) ? "sell" : "buy";
+    if (!fundName || !d || units <= 0) continue;
+    rows.push({
+      d, fundName, isin: iIsin >= 0 ? String(cols[iIsin] || "").trim().toUpperCase() : "",
+      side, units, nav: nav > 0 ? nav : (units > 0 ? amt / units : 0),
+      amt: Math.round(amt * 100) / 100,
+      tradeId: iTid >= 0 ? String(cols[iTid] || "").trim() : ""
+    });
+  }
+  const fnMatch = String(fileName || "").toUpperCase().match(/TRADEBOOK[_-]([A-Z0-9]{4,10})[_-]/);
+  return { rows, detectedCode: fnMatch ? fnMatch[1] : "" };
+}
+
+function parseZerodhaFOCSV(text, fileName) {
+  const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+  let hdrIdx = -1, headers = [];
+  for (let i = 0; i < Math.min(20, lines.length); i++) {
+    const cols = parseCSVLine(lines[i]).map(c => c.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+    if (cols.includes("symbol") && (cols.includes("trade_date") || cols.includes("tradedate")) && cols.includes("quantity")) {
+      hdrIdx = i; headers = cols; break;
+    }
+  }
+  if (hdrIdx === -1) return { error: "Could not find Zerodha F&O tradebook headers (symbol, trade_date, quantity, price)." };
+  const idx = (...names) => names.map(n => headers.indexOf(n)).find(i => i >= 0) ?? -1;
+  const iSym = idx("symbol"), iDate = idx("trade_date", "tradedate"), iEx = idx("exchange"),
+        iType = idx("trade_type", "tradetype", "type"), iQty = idx("quantity", "qty"),
+        iPrice = idx("price", "trade_price"), iTid = idx("trade_id", "tradeid"), iSeg = idx("segment");
+  const rows = [];
+  for (let i = hdrIdx + 1; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i]);
+    const sym = String(cols[iSym] || "").trim().toUpperCase();
+    const d = normDateISO(cols[iDate]);
+    const qty = parseFloat(String(cols[iQty] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const price = parseFloat(String(cols[iPrice] || "").replace(/[^0-9.\-]/g, "")) || 0;
+    const side = String(cols[iType] || "buy").trim().toLowerCase();
+    const ex = String(iEx >= 0 ? cols[iEx] : "NSE").trim().toUpperCase() || "NSE";
+    const seg = String(iSeg >= 0 ? cols[iSeg] : "FO").trim().toUpperCase();
+    if (!sym || !d || qty <= 0 || (side !== "buy" && side !== "sell")) continue;
+    if (seg && seg !== "FO" && seg !== "NFO" && seg !== "BFO" && seg !== "CDS" && seg !== "MCX") continue;
+    rows.push({ d, exchange: ex, symbol: sym, side, qty, price, tradeId: iTid >= 0 ? String(cols[iTid] || "").trim() : "" });
+  }
+  const fnMatch = String(fileName || "").toUpperCase().match(/TRADEBOOK[_-]([A-Z0-9]{4,10})[_-]/);
+  return { rows, detectedCode: fnMatch ? fnMatch[1] : "" };
+}
+
+function rebuildMFHoldingsFromTrades(accId) {
+  const list = (S.mfTrades || []).filter(tr => tr.acc == accId);
+  const byFund = {};
+  list.forEach(tr => {
+    const key = tr.mfCode || tr.isin || normFundName(tr.fundName);
+    if (!key) return;
+    (byFund[key] = byFund[key] || []).push(tr);
+  });
+  let created = 0, updated = 0;
+  Object.keys(byFund).forEach(k => {
+    const trs = byFund[k].slice().sort((a, b) => a.d !== b.d ? (a.d < b.d ? -1 : 1) : (a.side === "buy" ? -1 : 1));
+    const lots = [];
+    trs.forEach(tr => {
+      const u = +tr.units || 0, n = +tr.nav || (u > 0 ? (+tr.amt || 0) / u : 0);
+      if (tr.side === "buy" && u > 0) lots.push({ u, n });
+      else if (tr.side === "sell" && u > 0) {
+        let rem = u;
+        while (rem > 1e-8 && lots.length) {
+          if (lots[0].u <= rem + 1e-8) { rem -= lots[0].u; lots.shift(); }
+          else { lots[0].u -= rem; rem = 0; }
+        }
+      }
+    });
+    const totalUnits = Math.round(lots.reduce((s, l) => s + l.u, 0) * 10000) / 10000;
+    const totalCost = Math.round(lots.reduce((s, l) => s + l.u * l.n, 0) * 100) / 100;
+    const sample = trs[0];
+    const ex = S.holds.find(h => h.acc == accId && h.type === "mf" && ((sample.mfCode && h.mfCode === sample.mfCode) || normFundName(h.name) === normFundName(sample.fundName)));
+    if (ex) {
+      ex.units = totalUnits;
+      ex.cost = totalCost;
+      if (!ex.mfCode && sample.mfCode) ex.mfCode = sample.mfCode;
+      updated++;
+    } else if (totalUnits > 0.0001) {
+      S.holds.push({ id: uid(), acc: accId, type: "mf", name: sample.fundName, mfCode: sample.mfCode || "", units: totalUnits, cost: totalCost });
+      created++;
+    }
+  });
+  return { created, updated };
+}
+
+function foFYCard() {
+  const all = (S.foTrades || []).filter(t => t && t.d && +t.qty > 0);
+  if (!all.length) return "";
+  const scoped = view === "all" ? all : all.filter(t => t.mem == view);
+  if (!scoped.length) return "";
+  const byKey = {};
+  scoped.forEach(t => {
+    const k = t.acc + "|" + t.symbol;
+    (byKey[k] = byKey[k] || []).push(t);
+  });
+  const fyMap = {};
+  Object.values(byKey).forEach(list => {
+    const sorted = list.slice().sort((a, b) => a.d < b.d ? -1 : 1);
+    const longs = [], shorts = [];
+    sorted.forEach(t => {
+      let rem = +t.qty || 0; const p = +t.price || 0;
+      const [yy, mm] = String(t.d).slice(0, 7).split("-").map(Number);
+      const fyY = mm >= 4 ? yy : yy - 1;
+      const lbl = "FY " + fyY + "-" + String(fyY + 1).slice(-2);
+      const addPnl = pnl => {
+        if (!fyMap[lbl]) fyMap[lbl] = { lbl, fyY, pnl: 0, trades: 0 };
+        fyMap[lbl].pnl += pnl; fyMap[lbl].trades++;
+      };
+      if (t.side === "buy") {
+        while (rem > 0 && shorts.length) {
+          const s = shorts[0], m = Math.min(rem, s.q);
+          addPnl((s.p - p) * m);
+          s.q -= m; rem -= m; if (s.q <= 0) shorts.shift();
+        }
+        if (rem > 0) longs.push({ q: rem, p });
+      } else {
+        while (rem > 0 && longs.length) {
+          const l = longs[0], m = Math.min(rem, l.q);
+          addPnl((p - l.p) * m);
+          l.q -= m; rem -= m; if (l.q <= 0) longs.shift();
+        }
+        if (rem > 0) shorts.push({ q: rem, p });
+      }
+    });
+  });
+  const fys = Object.values(fyMap).sort((a, b) => b.fyY - a.fyY);
+  if (!fys.length) return "";
+  const totPnl = fys.reduce((s, f) => s + f.pnl, 0);
+  return "<div class=\"sec-h\"><h2>F&amp;O Realized P&amp;L (FY)</h2><span class=\"sub num\" style=\"color:" + (totPnl >= 0 ? "var(--ok)" : "var(--bad)") + "\">Total " + (totPnl >= 0 ? "+" : "") + fc(totPnl) + "</span></div>" +
+    "<div class=\"card\" style=\"padding:10px 12px\">" +
+    fys.map(f => "<div class=\"row\" style=\"padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px\"><span><b>" + f.lbl + "</b> <span class=\"sub\">(" + f.trades + " matched)</span></span><b class=\"num\" style=\"color:" + (f.pnl >= 0 ? "var(--ok)" : "var(--bad)") + "\">" + (f.pnl >= 0 ? "+" : "") + fm(f.pnl) + "</b></div>").join("") +
+    "<div class=\"sub\" style=\"margin-top:6px;font-size:10px\">Gross realized P&amp;L before brokerage/STT/GST. Kept separate from Net Worth assets.</div></div>";
+}
+
+function logDueSIPAllotments() {
+  const ym = TK.slice(0, 7);
+  const sch = monthSIPSchedule(ym);
+  const due = (sch.events || []).filter(e => e.d <= TK);
+  if (!due.length) { toast("No due SIPs up to today in " + monthLbl(ym)); return; }
+  if (!Array.isArray(S.mfTrades)) S.mfTrades = [];
+  let added = 0, skipped = 0, noNav = 0;
+  const touchedAccs = new Set();
+  due.forEach(e => {
+    const s = e.sip;
+    const h = S.holds.find(x => x.type === "mf" && (view === "all" || accMem(x.acc) == s.mem) && normFundName(x.name) === normFundName(s.name));
+    if (!h) { noNav++; return; }
+    const nav = h.mfCode && MFNAVS[h.mfCode] ? +MFNAVS[h.mfCode].nav : 0;
+    if (!(nav > 0)) { noNav++; return; }
+    const dup = S.mfTrades.some(tr => tr.acc == h.acc && tr.d === e.d && tr.side === "buy" && Math.abs((+tr.amt || 0) - (+e.amt || 0)) < 1 && normFundName(tr.fundName) === normFundName(h.name));
+    if (dup) { skipped++; return; }
+    const units = Math.round(((+e.amt || 0) / nav) * 10000) / 10000;
+    S.mfTrades.push({
+      id: uid(), acc: h.acc, mem: accMem(h.acc) || s.mem || dm(),
+      tradeCode: (S.accs.find(a => a.id == h.acc) || {}).tradeCode || "",
+      d: e.d, fundName: h.name, mfCode: h.mfCode || "", isin: "",
+      side: "buy", units, nav, amt: +e.amt || 0, tradeId: "SIP-" + s.id + "-" + e.d
+    });
+    touchedAccs.add(h.acc);
+    added++;
+  });
+  touchedAccs.forEach(aid => rebuildMFHoldingsFromTrades(aid));
+  if (added > 0) save();
+  toast("Logged " + added + " SIP allotment" + (added === 1 ? "" : "s") + (skipped ? " · " + skipped + " already logged" : "") + (noNav ? " · " + noNav + " missing fund/NAV" : ""));
+  render();
+}
+
+function openCSVImport(sub = "eq") {
   const firstDem = S.accs.find(a => a.tradeCode) || S.accs[0];
-  dr = { accId: firstDem ? firstDem.id : 0, fileName: "", rows: [], detectedCode: "", err: "" };
+  dr = { sub, accId: firstDem ? firstDem.id : 0, fileName: "", rows: [], detectedCode: "", err: "" };
   sheet = "csvimp"; render();
 }
 
@@ -3145,12 +3347,11 @@ function onTradeCSVFile(inp) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    const parsed = parseZerodhaTradeCSV(reader.result, file.name);
+    const parsed = dr.sub === "mf" ? parseZerodhaMFCSV(reader.result, file.name)
+      : dr.sub === "fo" ? parseZerodhaFOCSV(reader.result, file.name)
+      : parseZerodhaTradeCSV(reader.result, file.name);
     if (parsed.error) { dr.err = parsed.error; dr.rows = []; render(); return; }
-    dr.err = "";
-    dr.fileName = file.name;
-    dr.rows = parsed.rows;
-    dr.detectedCode = parsed.detectedCode;
+    dr.err = ""; dr.fileName = file.name; dr.rows = parsed.rows; dr.detectedCode = parsed.detectedCode;
     if (parsed.detectedCode) {
       const match = S.accs.find(a => (a.tradeCode || "").toUpperCase() === parsed.detectedCode.toUpperCase());
       if (match) dr.accId = match.id;
@@ -3165,6 +3366,50 @@ function commitTradeCSV() {
   if (!acc) { toast("Select an account first"); return; }
   if (!dr.rows || !dr.rows.length) { toast("Upload a CSV first"); return; }
   if (dr.detectedCode && !acc.tradeCode) acc.tradeCode = dr.detectedCode;
+
+  if (dr.sub === "mf") {
+    if (!Array.isArray(S.mfTrades)) S.mfTrades = [];
+    const seen = new Set(S.mfTrades.map(t => t.acc + "|" + t.d + "|" + normFundName(t.fundName) + "|" + t.side + "|" + t.units + "|" + t.nav + "|" + (t.tradeId || "")));
+    let added = 0, skipped = 0;
+    dr.rows.forEach(r => {
+      const k = acc.id + "|" + r.d + "|" + normFundName(r.fundName) + "|" + r.side + "|" + r.units + "|" + r.nav + "|" + (r.tradeId || "");
+      if (seen.has(k)) { skipped++; return; }
+      seen.add(k);
+      const matchH = S.holds.find(h => h.acc == acc.id && h.type === "mf" && normFundName(h.name) === normFundName(r.fundName));
+      S.mfTrades.push({
+        id: uid(), acc: acc.id, mem: acc.mem || dm(),
+        tradeCode: acc.tradeCode || dr.detectedCode || "",
+        d: r.d, fundName: r.fundName, mfCode: matchH ? (matchH.mfCode || "") : "",
+        isin: r.isin, side: r.side, units: r.units, nav: r.nav, amt: r.amt, tradeId: r.tradeId
+      });
+      added++;
+    });
+    const rb = rebuildMFHoldingsFromTrades(acc.id);
+    sheet = null; save();
+    toast("MF: " + added + " imported (" + skipped + " dup) · " + rb.created + " new, " + rb.updated + " updated");
+    render(); return;
+  }
+
+  if (dr.sub === "fo") {
+    if (!Array.isArray(S.foTrades)) S.foTrades = [];
+    const seen = new Set(S.foTrades.map(t => t.acc + "|" + t.d + "|" + t.symbol + "|" + t.side + "|" + t.qty + "|" + t.price + "|" + (t.tradeId || "")));
+    let added = 0, skipped = 0;
+    dr.rows.forEach(r => {
+      const k = acc.id + "|" + r.d + "|" + r.symbol + "|" + r.side + "|" + r.qty + "|" + r.price + "|" + (r.tradeId || "");
+      if (seen.has(k)) { skipped++; return; }
+      seen.add(k);
+      S.foTrades.push({
+        id: uid(), acc: acc.id, mem: acc.mem || dm(),
+        tradeCode: acc.tradeCode || dr.detectedCode || "",
+        d: r.d, exchange: r.exchange, symbol: r.symbol, side: r.side, qty: r.qty, price: r.price, tradeId: r.tradeId
+      });
+      added++;
+    });
+    sheet = null; save();
+    toast("F&O: " + added + " imported (" + skipped + " dup) · Check Insights for FY P&L");
+    render(); return;
+  }
+
   if (!Array.isArray(S.trades)) S.trades = [];
   const existKey = new Set(S.trades.map(t => t.acc + "|" + t.d + "|" + t.ticker + "|" + t.side + "|" + t.qty + "|" + t.price + "|" + (t.tradeId || "")));
   let added = 0, skipped = 0;
@@ -3181,27 +3426,37 @@ function commitTradeCSV() {
     added++;
   });
   const rb = rebuildHoldingsFromTrades(acc.id);
-  sheet = null;
-  save();
-  toast("Imported " + added + " trades (" + skipped + " dup skipped) · " + rb.created + " new, " + rb.updated + " updated");
+  sheet = null; save();
+  toast("EQ: " + added + " imported (" + skipped + " dup) · " + rb.created + " new, " + rb.updated + " updated");
   render();
 }
 
 function vCSVImport() {
+  const sub = dr.sub || "eq";
+  const tabs = "<div class=\"seg-lg\" style=\"margin-bottom:10px\">" +
+    "<button class=\"" + (sub === "eq" ? "on" : "") + "\" onclick=\"openCSVImport('eq')\">Equity</button>" +
+    "<button class=\"" + (sub === "mf" ? "on" : "") + "\" onclick=\"openCSVImport('mf')\">Mutual Funds</button>" +
+    "<button class=\"" + (sub === "fo" ? "on" : "") + "\" onclick=\"openCSVImport('fo')\">F&amp;O</button>" +
+  "</div>";
+  const desc = sub === "mf"
+    ? "Export from <b>Zerodha Console → Reports → Tradebook → MF → CSV</b>. Rebuilds exact FIFO units, Avg NAV, Invested cost, <b>XIRR &amp; CAGR</b>."
+    : sub === "fo"
+    ? "Export from <b>Zerodha Console → Reports → Tradebook → F&amp;O → CSV</b>. Logs gross realized P&amp;L by FY under <b>Insights</b> (separate from Net Worth)."
+    : "Export from <b>Zerodha Console → Reports → Tradebook → Equity → CSV</b>. Rebuilds FIFO lots, Avg Buy, <b>T+2/T+1 dividends</b>, and <b>XIRR &amp; CAGR</b>.";
   const accOpts = S.accs.map(a => {
     const m = S.mems.find(x => x.id == a.mem);
     return "<option value=\"" + a.id + "\" " + (dr.accId == a.id ? "selected" : "") + ">" + (m ? esc(m.name) + " · " : "") + esc(a.name) + (a.tradeCode ? " [" + esc(a.tradeCode) + "]" : "") + "</option>";
   }).join("");
   const matched = dr.detectedCode ? S.accs.find(a => (a.tradeCode || "").toUpperCase() === dr.detectedCode.toUpperCase()) : null;
-  return sheetWrap("Import Zerodha Tradebook CSV",
-    "<div class=\"muted-box\" style=\"margin-bottom:10px;font-size:11.5px\">Export from <b>Zerodha Console → Portfolio → Tradebook → Equity → CSV</b>.<br>Auto-builds FIFO lots, Avg Buy, Invested cost, accurate <b>T+2/T+1 dividends</b>, and <b>XIRR / CAGR</b>.</div>" +
-    "<label>Upload Tradebook CSV</label><input type=\"file\" accept=\".csv,text/csv\" onchange=\"onTradeCSVFile(this)\">" +
+  const uniqueCnt = dr.rows && dr.rows.length ? [...new Set(dr.rows.map(r => r.symbol || r.fundName))].length : 0;
+  return sheetWrap("Import Zerodha Tradebook CSV", tabs +
+    "<div class=\"muted-box\" style=\"margin-bottom:10px;font-size:11.5px\">" + desc + "</div>" +
+    "<label>Upload " + (sub === "mf" ? "MF" : sub === "fo" ? "F&amp;O" : "Equity") + " CSV</label><input type=\"file\" accept=\".csv,text/csv\" onchange=\"onTradeCSVFile(this)\">" +
     (dr.err ? "<div class=\"muted-box\" style=\"margin-top:8px;color:var(--bad)\">" + esc(dr.err) + "</div>" : "") +
     (dr.detectedCode ? "<div class=\"muted-box\" style=\"margin-top:8px;background:#f0fdf4;color:var(--ok);font-size:11.5px\">Detected trade code: <b>" + esc(dr.detectedCode) + "</b>" + (matched ? " → matched <b>" + esc(matched.name) + "</b>" : " (pick account below to link)") + "</div>" : "") +
     "<label style=\"margin-top:10px\">Assign to Member / Account</label><select onchange=\"dr.accId=+this.value;render()\">" + (accOpts || "<option value=\"0\">No accounts yet</option>") + "</select>" +
-    (dr.rows && dr.rows.length ? "<div class=\"card\" style=\"margin-top:10px;padding:10px 12px;background:#f7faff\"><div class=\"row\" style=\"font-size:12px\"><span>Ready to import</span><b>" + dr.rows.length + " trades</b></div><div class=\"sub\" style=\"margin-top:3px\">" + esc(dr.fileName) + " · " + [...new Set(dr.rows.map(r => r.symbol))].length + " unique stocks</div></div>" : "") +
-    "<button type=\"button\" class=\"btn\" style=\"margin-top:14px\" " + (dr.rows && dr.rows.length && dr.accId ? "" : "disabled") + " onclick=\"commitTradeCSV()\">Import &amp; Rebuild Holdings</button>" +
-    "<div class=\"sub\" style=\"margin-top:8px;font-size:10.5px;text-align:center\">Tip: Set each account's Trade Code in <b>Edit Account</b> for automatic matching.</div>");
+    (dr.rows && dr.rows.length ? "<div class=\"card\" style=\"margin-top:10px;padding:10px 12px;background:#f7faff\"><div class=\"row\" style=\"font-size:12px\"><span>Ready to import</span><b>" + dr.rows.length + " rows</b></div><div class=\"sub\" style=\"margin-top:3px\">" + esc(dr.fileName) + " · " + uniqueCnt + " unique instruments</div></div>" : "") +
+    "<button type=\"button\" class=\"btn\" style=\"margin-top:14px\" " + (dr.rows && dr.rows.length && dr.accId ? "" : "disabled") + " onclick=\"commitTradeCSV()\">Import " + (sub === "mf" ? "MF Trades" : sub === "fo" ? "F&amp;O Trades" : "&amp; Rebuild Holdings") + "</button>");
 }
 
 function openRates() { dr = { tab: "ppf", list: JSON.parse(JSON.stringify(S.rates)), nd: TK, nr: "" }; sheet = "rates"; render(); }
