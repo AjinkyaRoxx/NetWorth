@@ -142,6 +142,8 @@ body{
 .li-m{flex:1;min-width:0}
 .li-m b{display:block;font-size:13px;font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .li-m .sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev-rot{display:inline-flex;align-items:center;color:var(--muted);transition:transform .18s ease}
+.chev-rot.open{transform:rotate(90deg)}
 .li-r{text-align:right;flex:none}
 .li-r b{display:block;font-size:13px;font-weight:680}
 .sub{font-size:12.5px;color:var(--muted)}
@@ -1315,6 +1317,21 @@ function vWealth() {
   return `${mbar()}${switcher}${wTab === "liab" ? vLiabilities() : vAssetsOnly()}`;
 }
 
+let COLL = {};
+try { COLL = JSON.parse(localStorage.getItem("nw_coll") || "{}") || {}; } catch {}
+const isColl = k => !!COLL[k];
+function togColl(k) {
+  COLL[k] = !COLL[k];
+  try { localStorage.setItem("nw_coll", JSON.stringify(COLL)); } catch {}
+  render();
+}
+function setAllColl(keys, state) {
+  keys.forEach(k => { COLL[k] = !!state; });
+  try { localStorage.setItem("nw_coll", JSON.stringify(COLL)); } catch {}
+  render();
+}
+const chev = open => `<span class="chev-rot ${open ? "open" : ""}">${ic("chev", 14)}</span>`;
+
 function vAssetsOnly() {
   const filters = [["all", "All"], ["liquid", "Liquid"], ["invest", "Equity/MF"], ["govt", "EPF/PPF/NPS"], ["gold", "Gold/SGB"]];
   const ta = tot().a || 1;
@@ -1359,7 +1376,11 @@ function vAssetsOnly() {
   };
   const SEC_ORDER = ["stock", "mf", "goldetf", "sgb", "crypto", "bank", "fd", "epf", "ppf", "ssy", "nps", "gold", "re", "cash"];
   const SEC_LABEL = { stock: "Stocks", mf: "Mutual Funds", goldetf: "Gold ETFs", sgb: "SGBs", crypto: "Crypto", bank: "Bank", fd: "Fixed Deposits", epf: "EPF", ppf: "PPF", ssy: "SSY", nps: "NPS", gold: "Physical Gold", re: "Real Estate", cash: "Cash" };
-  const secHdr = (t, cnt, sumVal) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;margin-top:8px;border-radius:8px;background:var(--surface-2);font-size:10.5px;font-weight:700;color:var(--muted);letter-spacing:.02em"><span>${(SEC_LABEL[t] || (TYPES[t] && TYPES[t].label) || t).toUpperCase()} · ${cnt}</span><span class="num" style="color:var(--ink)">${fc(sumVal)}</span></div>`;
+  const secHdr = (t, cnt, sumVal, cKey) => {
+    const open = !isColl(cKey);
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;margin-top:8px;border-radius:8px;background:var(--surface-2);font-size:10.5px;font-weight:700;color:var(--muted);letter-spacing:.02em;cursor:pointer;user-select:none" onclick="togColl('${cKey}')"><span style="display:inline-flex;align-items:center;gap:4px">${chev(open)}${(SEC_LABEL[t] || (TYPES[t] && TYPES[t].label) || t).toUpperCase()} · ${cnt}</span><span class="num" style="color:var(--ink)">${fc(sumVal)}</span></div>`;
+  };
+  const allCardKeys = [];
   let famCard = "";
   if (view === "all") {
     const groups = buildFamGroups(matchH);
@@ -1368,10 +1389,15 @@ function vAssetsOnly() {
       const byType = {};
       groups.forEach(g => { (byType[g.type] = byType[g.type] || []).push(g); });
       const orderedTypes = [...SEC_ORDER.filter(t => byType[t]), ...Object.keys(byType).filter(t => !SEC_ORDER.includes(t))];
-      const sectionsHtml = orderedTypes.map(t => {
+      allCardKeys.push("fam_root");
+      const famOpen = !isColl("fam_root");
+      const famTot = groups.reduce((s, g) => s + g.curVal, 0);
+      const sectionsHtml = famOpen ? orderedTypes.map(t => {
         const list = byType[t].sort(gSort);
         const sVal = list.reduce((s, g) => s + g.curVal, 0);
-        return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal) : "") + list.map(g => {
+        const sKey = "fam_" + t;
+        const sOpen = orderedTypes.length <= 1 || !isColl(sKey);
+        return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal, sKey) : "") + (sOpen ? list.map(g => {
           const memCnt = new Set(g.items.map(it => accMem(it.acc))).size;
           return `<div class="li" style="padding:7px 0;gap:6px" onclick="openFamHold('${escAttr(g.key)}')">
             <div class="li-m" style="min-width:0">
@@ -1385,12 +1411,12 @@ function vAssetsOnly() {
               </div>
             </div>
           </div>`;
-        }).join("");
-      }).join("");
+        }).join("") : "");
+      }).join("") : "";
       famCard = `<div class="card" style="margin-top:12px;padding:10px 12px">
-        <div class="row" style="margin-bottom:2px">
-          <b style="font-size:12.5px">Family Consolidated (${groups.length})</b>
-          <span class="sub" style="font-size:10.5px">Tap for split</span>
+        <div class="row" style="cursor:pointer;user-select:none;margin-bottom:${famOpen ? "2px" : "0"}" onclick="togColl('fam_root')">
+          <span class="row-start" style="gap:6px">${chev(famOpen)}<b style="font-size:12.5px">Family Consolidated (${groups.length})</b></span>
+          <span class="row-start" style="gap:6px"><b class="num" style="font-size:12.5px">${fc(famTot)}</b></span>
         </div>
         ${sectionsHtml}
       </div>`;
@@ -1404,15 +1430,20 @@ function vAssetsOnly() {
     const byType = {};
     hs.forEach(h => { (byType[h.type] = byType[h.type] || []).push(h); });
     const orderedTypes = [...SEC_ORDER.filter(t => byType[t]), ...Object.keys(byType).filter(t => !SEC_ORDER.includes(t))];
-    const innerHtml = orderedTypes.map(t => {
+    const cKey = "acc_" + a.id;
+    allCardKeys.push(cKey);
+    const aOpen = !isColl(cKey);
+    const innerHtml = aOpen ? orderedTypes.map(t => {
       const list = byType[t].sort(sortFn);
       const sVal = list.reduce((s, h) => s + cur(h), 0);
-      return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal) : "") + list.map(holdRow).join("");
-    }).join("");
+      const sKey = cKey + "_" + t;
+      const sOpen = orderedTypes.length <= 1 || !isColl(sKey);
+      return (orderedTypes.length > 1 ? secHdr(t, list.length, sVal, sKey) : "") + (sOpen ? list.map(holdRow).join("") : "");
+    }).join("") : "";
     return `<div class="card" style="margin-top:12px">
-      <div class="row" style="cursor:pointer;margin-bottom:6px" onclick="openAcc(${a.id})">
-        <div class="row-start"><span style="font-size:19px">${esc(a.icon || "🏦")}</span><b>${esc(a.name)}</b>${owner ? `<span class="badge soft">${esc(owner.name)}</span>` : ""}</div>
-        <div class="row-start"><b class="num">${fm(tv)}</b><span style="color:var(--muted)">${ic("chev", 14)}</span></div>
+      <div class="row" style="cursor:pointer;user-select:none;margin-bottom:${aOpen ? "6px" : "0"}" onclick="togColl('${cKey}')">
+        <div class="row-start" style="gap:6px">${chev(aOpen)}<span style="font-size:17px">${esc(a.icon || "🏦")}</span><b>${esc(a.name)}</b>${owner ? `<span class="badge soft">${esc(owner.name)}</span>` : ""}</div>
+        <div class="row-start" style="gap:6px"><b class="num">${fm(tv)}</b><button type="button" class="link-btn" style="font-size:11px;padding:2px 4px" onclick="event.stopPropagation();openAcc(${a.id})">Edit</button></div>
       </div>
       ${innerHtml}
     </div>`;
@@ -1421,11 +1452,13 @@ function vAssetsOnly() {
   return `<div class="search-wrap">${ic("search", 16)}<input placeholder="Search holdings, tickers, accounts…" value="${esc(aSearch)}" oninput="aSearch=this.value;render();const s=$('.search-wrap input');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}"></div>
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:4px">
     <div class="chips" style="margin:0">${filters.map(([k, l]) => `<button class="chip-btn ${aFilter === k ? "on" : ""}" onclick="aFilter='${k}';render()">${l}</button>`).join("")}</div>
+    <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
+    ${allCardKeys.length ? (() => { const anyOpen = allCardKeys.some(k => !isColl(k)); return `<button type="button" class="chip-btn" style="padding:6px 10px;font-size:11.5px" onclick="setAllColl(${JSON.stringify(allCardKeys).replace(/"/g, "'")},${anyOpen})">${anyOpen ? "Collapse all" : "Expand all"}</button>`; })() : ""}
     <select style="width:auto;padding:7px 10px;font-size:12.5px;border-radius:999px;background:var(--surface)" onchange="aSort=this.value;render()">
       <option value="val" ${aSort === "val" ? "selected" : ""}>Value</option>
       <option value="gain" ${aSort === "gain" ? "selected" : ""}>Gain %</option>
       <option value="name" ${aSort === "name" ? "selected" : ""}>Name</option>
-    </select>
+    </select></div>
   </div>
   ${cards || `<div class="card empty" style="margin-top:12px"><div class="sub">No matching assets yet.</div></div>`}
   <div class="btn-row" style="margin-top:16px">
@@ -1783,7 +1816,7 @@ function vIns() {
     </div>
   </div></div>` : ""}
   ${memberSplitCard()}
-  ${hist ? `<div class="sec-h"><h2>Snapshot History</h2></div><div class="card">${hist}</div>` : ""}`;
+  ${hist ? `<div class="sec-h" style="cursor:pointer;user-select:none" onclick="togColl('ins_hist')"><h2 style="display:inline-flex;align-items:center;gap:4px">${chev(!isColl('ins_hist'))}Snapshot History (${S.snaps.length})</h2></div>${!isColl('ins_hist') ? `<div class="card">${hist}</div>` : ""}` : ""}`;
 }
 function delSnap(d, btn) {
   if (!btn.dataset.c) { btn.dataset.c = "1"; btn.textContent = "Confirm?"; setTimeout(() => { if (btn && btn.isConnected) { btn.dataset.c = ""; btn.innerHTML = ic("trash", 13); } }, 3200); return; }
