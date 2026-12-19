@@ -1866,15 +1866,18 @@ function setCFType(k) {
 
 function openHold(id, defType) {
   const h = S.holds.find(x => x.id == id);
+  const initMem = h ? (accMem(h.acc) || dm()) : dm();
+  const memAccs = S.accs.filter(a => a.mem == initMem);
   dr = h ? {
     ...h,
+    mem: initMem,
     contribs: (h.contribs || []).map(c => ({ ...c })),
     disb: (h.disb || []).map(c => ({ ...c })),
     loanRates: (h.loanRates || []).map(c => ({ ...c })),
     prepays: (h.prepays || []).map(c => ({ ...c })),
     val: lastV(h) || "", val0: lastV(h) || ""
   } : {
-    acc: VA().length ? VA()[0].id : "new", type: defType || "bank", name: "", cost: "",
+    mem: initMem, acc: memAccs.length ? memAccs[0].id : "new", type: defType || "bank", name: "", cost: "",
     grams: "", purity: 22, units: "", mfCode: "", ticker: "", rate: "", mat: "",
     startDate: TK, comp: "q", anchorBal: "", issuePrice: "", divPerShare: "", contribs: [],
     sanctioned: "", origTenure: "", emi: "", emiDay: 5, disb: defType === "loan" ? [{ d: TK, a: "" }] : [], loanRates: defType === "loan" ? [{ d: TK, r: "" }] : [], prepays: [], val: ""
@@ -1897,15 +1900,28 @@ function vHold() {
   const fdPrev = fdT ? calcFD(dr) : null;
   const schPrev = sch ? calcScheme(dr) : null;
   const lnPrev = loan ? calcLoan(dr) : null;
+  const holdMem = dr.mem || accMem(dr.acc) || dm();
+  const memAccs = S.accs.filter(a => a.mem == holdMem);
+  if (dr.acc !== "new" && !memAccs.some(a => a.id == dr.acc)) dr.acc = memAccs.length ? memAccs[0].id : "new";
 
   return sheetWrap(dr.id ? (loan ? "Edit Loan Ledger" : "Edit Holding") : (loan ? "New Loan Ledger" : "Add Holding"), `
     <label>Type</label>
     <div class="type-grid">${Object.keys(TYPES).map(k => `<button type="button" class="type-tile ${tp === k ? "sel" : ""}" onclick="setHoldType('${k}')">${ic(TYPES[k].icon, 14)}<span>${TYPES[k].label}</span></button>`).join("")}</div>
-    <label>Account</label>
-    <select onchange="dr.acc=this.value==='new'?'new':+this.value;render()">
-      ${S.accs.map(a => `<option value="${a.id}" ${dr.acc == a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
-      <option value="new" ${dr.acc === "new" ? "selected" : ""}>+ New account…</option>
-    </select>
+    <div class="grid2">
+      <div>
+        <label>Member</label>
+        <select onchange="const m=+this.value;dr.mem=m;const ma=S.accs.filter(a=>a.mem==m);dr.acc=ma.length?ma[0].id:'new';render()">
+          ${S.mems.map(m => `<option value="${m.id}" ${holdMem == m.id ? "selected" : ""}>${esc(m.icon)} ${esc(m.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label>Account</label>
+        <select onchange="dr.acc=this.value==='new'?'new':+this.value;render()">
+          ${memAccs.map(a => `<option value="${a.id}" ${dr.acc == a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
+          <option value="new" ${dr.acc === "new" ? "selected" : ""}>+ New account…</option>
+        </select>
+      </div>
+    </div>
     ${dr.acc === "new" ? `<input style="margin-top:8px" placeholder="Account name (e.g. HDFC Bank, Zerodha)" value="${esc(dr.newacc || "")}" oninput="dr.newacc=this.value">` : ""}
     <label>Name</label><input placeholder="${loan ? "e.g. Home Loan" : tp === "goldetf" ? "e.g. Gold BeES" : "e.g. Savings account"}" value="${esc(dr.name)}" oninput="dr.name=this.value">
 
@@ -1947,7 +1963,7 @@ function sortByDate(arr) { return (Array.isArray(arr) ? arr : []).slice().sort((
 function saveHold() {
   const n = (dr.name || "").trim(); if (!n) { toast("Enter a name"); return; }
   let acc = dr.acc;
-  if (acc === "new") { const an = (dr.newacc || "").trim(); if (!an) { toast("Name the account"); return; } acc = uid(); S.accs.push({ id: acc, name: an, icon: "🏦", mem: dm() }); }
+  if (acc === "new") { const an = (dr.newacc || "").trim(); if (!an) { toast("Name the account"); return; } acc = uid(); S.accs.push({ id: acc, name: an, icon: "🏦", mem: dr.mem || dm() }); }
   const h = {
     id: dr.id || uid(), acc, type: dr.type, name: n,
     cost: parseFloat(dr.cost) || 0,
@@ -2451,7 +2467,9 @@ function loanSimCalc(ln, lump, extraMo) {
     const mi = baseBal * r; baseInt += mi;
     baseBal = Math.max(0, baseBal + mi - emi); baseMo++;
   }
-  let simBal = Math.max(0, ln.outstanding - (lump || 0)), simMo = 0, simInt = 0;
+  const actualLump = Math.min(ln.outstanding, Math.max(0, lump || 0));
+  const excessLump = Math.max(0, (lump || 0) - ln.outstanding);
+  let simBal = Math.max(0, ln.outstanding - actualLump), simMo = 0, simInt = 0;
   const simEmi = emi + (extraMo || 0);
   while (simBal > 1 && simMo < 480) {
     const mi = simBal * r; simInt += mi;
@@ -2460,18 +2478,25 @@ function loanSimCalc(ln, lump, extraMo) {
   const end = new Date(TK + "T00:00");
   const baseEnd = ymd(new Date(end.getFullYear(), end.getMonth() + baseMo, ln.emiDay));
   const simEnd = simMo > 0 ? ymd(new Date(end.getFullYear(), end.getMonth() + simMo, ln.emiDay)) : TK;
-  return { baseMo, simMo, moSaved: Math.max(0, baseMo - simMo), baseInt, simInt, intSaved: Math.max(0, baseInt - simInt), baseEnd, simEnd };
+  return { baseMo, simMo, moSaved: Math.max(0, baseMo - simMo), baseInt, simInt, intSaved: Math.max(0, baseInt - simInt), baseEnd, simEnd, actualLump, excessLump, paidOffNow: simMo === 0 && ln.outstanding > 0 };
 }
 
 function renderLoanSimRes(ln) {
   const lump = Math.max(0, parseFloat(dr.lump) || 0);
   const extraMo = Math.max(0, parseFloat(dr.extraMo) || 0);
   const sim = loanSimCalc(ln, lump, extraMo);
-  return sim ? `<div class="card" style="margin-top:12px;background:#f5fcfb;border-color:rgba(15,118,110,.25)">
+  if (!sim) return `<div class="muted-box" style="margin-top:10px;color:var(--bad)">Current EMI is too low to cover monthly interest.</div>`;
+  const exactPay = Math.ceil(sim.actualLump);
+  const excessBanner = sim.excessLump > 0.5 ? `<div class="muted-box" style="margin-top:10px;background:#fff8eb;border:1px solid rgba(180,83,9,.28);color:#92400e">
+    <b>Pay only ${fm(exactPay)}</b> to close this loan — not ${fm(lump)}.<br>
+    <span style="font-size:11.5px">Excess ${fm(sim.excessLump)} isn't needed.</span>
+    <div style="margin-top:6px"><button type="button" class="btn alt sm" onclick="dr.lump=${exactPay};document.getElementById('simLumpIn').value=${exactPay};updLoanSim()">Use exact ${fm(exactPay)}</button></div>
+  </div>` : sim.paidOffNow ? `<div class="muted-box" style="margin-top:10px;background:#f0fdf4;border:1px solid rgba(15,118,110,.25);color:var(--ok)"><b>Loan fully closed today!</b></div>` : "";
+  return `${excessBanner}<div class="card" style="margin-top:10px;background:#f5fcfb;border-color:rgba(15,118,110,.25)">
     <div class="row"><span class="kpi-label">Interest Saved</span><b class="num" style="font-size:19px;color:var(--ok)">${fm(sim.intSaved)}</b></div>
     <div class="row" style="margin-top:6px;font-size:12.5px"><span>Tenure Saved</span><b style="color:var(--ok)">${fmtMo(sim.moSaved)} (${sim.baseMo} → ${sim.simMo} mo)</b></div>
-    <div class="row" style="margin-top:4px;font-size:12.5px"><span>New Payoff Date</span><b>${fdMY(sim.simEnd)} <span class="sub">(was ${fdMY(sim.baseEnd)})</span></b></div>
-  </div>` : `<div class="muted-box" style="margin-top:10px;color:var(--bad)">Current EMI is too low to cover monthly interest.</div>`;
+    <div class="row" style="margin-top:4px;font-size:12.5px"><span>New Payoff Date</span><b>${sim.paidOffNow ? "Closed today" : fdMY(sim.simEnd)} <span class="sub">(was ${fdMY(sim.baseEnd)})</span></b></div>
+  </div>`;
 }
 function updLoanSim() {
   const h = S.holds.find(x => x.id == dr.hid);
