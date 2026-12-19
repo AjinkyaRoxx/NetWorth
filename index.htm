@@ -2079,8 +2079,8 @@ function vHold() {
   const memAccs = S.accs.filter(a => a.mem == holdMem);
   if (dr.acc !== "new" && !memAccs.some(a => a.id == dr.acc)) dr.acc = memAccs.length ? memAccs[0].id : "new";
 
-  const hPerf = (stk || mf) && dr.id ? groupPerfStats({ items: [dr], curVal: hVal(dr), cost: +dr.cost || 0 }) : null;
-  const hCurV = (stk || mf) && dr.id ? hVal(dr) : 0;
+  const hPerf = (stk || mf) && dr.id ? groupPerfStats({ items: [dr], curVal: cur(dr), cost: +dr.cost || 0 }) : null;
+  const hCurV = (stk || mf) && dr.id ? cur(dr) : 0;
   const hAbsPct = (stk || mf) && +dr.cost > 0 && hCurV > 0 ? ((hCurV - (+dr.cost)) / (+dr.cost) * 100) : null;
   const hPerfStrip = (stk || mf) && dr.id && (hPerf || hAbsPct !== null)
     ? `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:10px;text-align:center;font-size:10.5px">
