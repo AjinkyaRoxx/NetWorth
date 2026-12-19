@@ -1088,7 +1088,7 @@ function render() {
   ).join("");
   const viewFn = { home: vHome, wealth: vWealth, upd: vUpd, cf: vCF, ins: vIns, set: vSet }[tab] || vHome;
   $("#app").innerHTML = viewFn();
-  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : "";
+  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : "";
 }
 function mbar() {
   return `<div class="mbar">
@@ -1329,6 +1329,11 @@ function vLiabilities() {
           <span>${ln.monthsLeft > 0 ? `Left: <b>${fmtMo(ln.monthsLeft)}</b> · Ends <b>${fdMY(ln.payoffDate)}</b>` : (ln.outstanding <= 1 ? "Closed" : "EMI too low for RoI")}</span>
           ${ln.origTenure > 0 && ln.monthsLeft > 0 ? `<span style="color:${ln.tenureDelta <= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${ln.tenureDelta <= 0 ? fmtMo(-ln.tenureDelta) + " saved" : "+" + fmtMo(ln.tenureDelta) + " ext."}</span>` : (ln.totalPrepaid > 0 ? `<span style="color:var(--ok)">Prepaid ${fc(ln.totalPrepaid)}</span>` : "")}
         </div>
+      </div>
+      <div class="btn-row" style="margin-top:8px">
+        <button type="button" class="btn alt sm" style="flex:1;padding:6px 8px;font-size:11px" onclick="event.stopPropagation();openLoanDet(${h.id},'sim')">Simulator</button>
+        <button type="button" class="btn alt sm" style="flex:1;padding:6px 8px;font-size:11px" onclick="event.stopPropagation();openLoanDet(${h.id},'sched')">Schedule</button>
+        <button type="button" class="btn alt sm" style="flex:1;padding:6px 8px;font-size:11px" onclick="event.stopPropagation();openLoanDet(${h.id},'tax')">FY Tax</button>
       </div>` : ""}
     </div>`;
   }).join("");
@@ -2366,6 +2371,235 @@ function execTransfer() {
   });
 
   sheet = null; save(); toast(`Transferred ${info.mode === "amt" ? fm(clampedQ) : clampedQ + " " + info.label} to ${toMem || toAcc.name}`); render();
+}
+
+// ---------- Loan Details: Prepayment Simulator, Amortization Schedule & FY Tax ----------
+function calcLoanSchedule(h) {
+  const disb = sortByDate((Array.isArray(h.disb) ? h.disb : []).filter(x => x && x.d && +x.a > 0));
+  if (!disb.length) return [];
+  const rates = sortByDate((Array.isArray(h.loanRates) ? h.loanRates : []).filter(x => x && x.d && +x.r > 0));
+  if (!rates.length && h.rate > 0) rates.push({ d: disb[0].d, r: +h.rate });
+  const prepays = sortByDate((Array.isArray(h.prepays) ? h.prepays : []).filter(x => x && x.d && +x.a > 0));
+  const emi = +h.emi || 0, emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
+
+  const disbMap = {}, prepMap = {};
+  disb.forEach(x => { disbMap[x.d] = (disbMap[x.d] || 0) + (+x.a); });
+  prepays.forEach(x => { prepMap[x.d] = (prepMap[x.d] || 0) + (+x.a); });
+
+  const start = new Date(disb[0].d + "T00:00");
+  let d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  let bal = 0, accruedMo = 0, rIdx = 0;
+  let activeRate = getRateFromList(rates, disb[0].d, +h.rate || 8.5);
+  while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= disb[0].d) rIdx++;
+
+  const rows = [];
+  let curYM = ymd(d).slice(0, 7);
+  let moEmi = 0, moInt = 0, moPrin = 0, moDisb = 0, moPrep = 0, moRate = activeRate;
+  const maxDate = new Date(start.getFullYear() + 40, start.getMonth(), 28);
+  let guard = 0;
+
+  while (d <= maxDate && guard < 15000) {
+    const ds = ymd(d);
+    const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const isMonthEnd = d.getDate() === dim;
+    while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= ds) rIdx++;
+    activeRate = +rates[rIdx]?.r || activeRate;
+    moRate = activeRate;
+
+    if (disbMap[ds]) { bal += disbMap[ds]; moDisb += disbMap[ds]; }
+    if (bal > 0 && d.getDate() === emiDay && emi > 0) {
+      const pay = Math.min(bal + accruedMo, emi);
+      const ip = Math.min(accruedMo, pay);
+      const pp = Math.max(0, pay - ip);
+      bal = Math.max(0, bal + accruedMo - pay);
+      accruedMo = 0;
+      moEmi += pay; moPrin += pp;
+    }
+    if (prepMap[ds] && bal > 0) {
+      const pp = Math.min(bal, prepMap[ds]);
+      bal = Math.max(0, bal - pp);
+      moPrep += pp;
+    }
+    const dailyInt = bal > 0 ? bal * (activeRate / 100 / 365) : 0;
+    accruedMo += dailyInt;
+    moInt += dailyInt;
+
+    if (isMonthEnd) {
+      bal += accruedMo; accruedMo = 0;
+      rows.push({
+        ym: curYM, emi: Math.round(moEmi), int: Math.round(moInt),
+        prin: Math.round(Math.max(0, moEmi + moPrep - moInt)),
+        disb: Math.round(moDisb), prepay: Math.round(moPrep),
+        rate: moRate, closing: Math.round(Math.max(0, bal))
+      });
+      if (bal <= 1 && ds > disb[disb.length - 1].d) break;
+      moEmi = 0; moInt = 0; moPrin = 0; moDisb = 0; moPrep = 0;
+      const nd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+      curYM = ymd(nd).slice(0, 7);
+    }
+    d.setDate(d.getDate() + 1);
+    guard++;
+  }
+  return rows;
+}
+
+function loanSimCalc(ln, lump, extraMo) {
+  let baseBal = ln.outstanding, baseMo = 0, baseInt = 0;
+  const r = ln.activeRate / 100 / 12, emi = ln.emi;
+  if (emi <= baseBal * r) return null;
+  while (baseBal > 1 && baseMo < 480) {
+    const mi = baseBal * r; baseInt += mi;
+    baseBal = Math.max(0, baseBal + mi - emi); baseMo++;
+  }
+  let simBal = Math.max(0, ln.outstanding - (lump || 0)), simMo = 0, simInt = 0;
+  const simEmi = emi + (extraMo || 0);
+  while (simBal > 1 && simMo < 480) {
+    const mi = simBal * r; simInt += mi;
+    simBal = Math.max(0, simBal + mi - simEmi); simMo++;
+  }
+  const end = new Date(TK + "T00:00");
+  const baseEnd = ymd(new Date(end.getFullYear(), end.getMonth() + baseMo, ln.emiDay));
+  const simEnd = simMo > 0 ? ymd(new Date(end.getFullYear(), end.getMonth() + simMo, ln.emiDay)) : TK;
+  return { baseMo, simMo, moSaved: Math.max(0, baseMo - simMo), baseInt, simInt, intSaved: Math.max(0, baseInt - simInt), baseEnd, simEnd };
+}
+
+function renderLoanSimRes(ln) {
+  const lump = Math.max(0, parseFloat(dr.lump) || 0);
+  const extraMo = Math.max(0, parseFloat(dr.extraMo) || 0);
+  const sim = loanSimCalc(ln, lump, extraMo);
+  return sim ? `<div class="card" style="margin-top:12px;background:#f5fcfb;border-color:rgba(15,118,110,.25)">
+    <div class="row"><span class="kpi-label">Interest Saved</span><b class="num" style="font-size:19px;color:var(--ok)">${fm(sim.intSaved)}</b></div>
+    <div class="row" style="margin-top:6px;font-size:12.5px"><span>Tenure Saved</span><b style="color:var(--ok)">${fmtMo(sim.moSaved)} (${sim.baseMo} → ${sim.simMo} mo)</b></div>
+    <div class="row" style="margin-top:4px;font-size:12.5px"><span>New Payoff Date</span><b>${fdMY(sim.simEnd)} <span class="sub">(was ${fdMY(sim.baseEnd)})</span></b></div>
+  </div>` : `<div class="muted-box" style="margin-top:10px;color:var(--bad)">Current EMI is too low to cover monthly interest.</div>`;
+}
+function updLoanSim() {
+  const h = S.holds.find(x => x.id == dr.hid);
+  const ln = h ? calcLoan(h) : null;
+  const el = document.getElementById("simRes");
+  if (ln && el) el.innerHTML = renderLoanSimRes(ln);
+  document.querySelectorAll(".sim-lump-chip").forEach(b => b.classList.toggle("on", +b.dataset.v === +dr.lump));
+  document.querySelectorAll(".sim-extra-chip").forEach(b => b.classList.toggle("on", +b.dataset.v === +dr.extraMo));
+}
+
+function openLoanDet(id, sub = "sim") {
+  dr = { hid: id, sub, lump: 0, extraMo: 0, filter: "fy", asOf: TK };
+  sheet = "loandet"; render();
+}
+
+function vLoanDet() {
+  const h = S.holds.find(x => x.id == dr.hid);
+  if (!h) return sheetWrap("Loan Details", `<div class="sub">Loan not found.</div>`);
+  const ln = calcLoan(h);
+  if (!ln) return sheetWrap(esc(h.name), `<div class="sub">Add at least one disbursement tranche to unlock simulator, schedule, and FY tax summary.</div>`);
+
+  const tabs = `<div class="seg-lg">
+    <button class="${dr.sub === "sim" ? "on" : ""}" onclick="dr.sub='sim';render()">Simulator</button>
+    <button class="${dr.sub === "sched" ? "on" : ""}" onclick="dr.sub='sched';render()">Schedule</button>
+    <button class="${dr.sub === "tax" ? "on" : ""}" onclick="dr.sub='tax';render()">FY Tax</button>
+  </div>`;
+
+  if (dr.sub === "sim") {
+    return sheetWrap(esc(h.name), `${tabs}
+      <div class="muted-box" style="margin-bottom:10px">
+        <div class="row"><span>Outstanding today</span><b class="num">${fm(ln.outstanding)}</b></div>
+        <div class="row" style="margin-top:3px"><span>Current EMI · RoI</span><b class="num">${fm(ln.emi)} · ${ln.activeRate}% p.a.</b></div>
+      </div>
+      <label>One-time Lump Sum Prepayment (${esc(S.cur)})</label>
+      <input id="simLumpIn" type="number" step="any" inputmode="decimal" placeholder="0" value="${dr.lump || ""}" oninput="dr.lump=this.value;updLoanSim()">
+      <div class="chips" style="margin-top:5px">${[50000, 100000, 200000, 500000].map(v => `<button type="button" class="chip-btn sim-lump-chip ${+dr.lump === v ? "on" : ""}" data-v="${v}" onclick="dr.lump=${v};document.getElementById('simLumpIn').value=${v};updLoanSim()">${fc(v)}</button>`).join("")}</div>
+      <label>Extra Monthly EMI (${esc(S.cur)}/month)</label>
+      <input id="simExtraIn" type="number" step="any" inputmode="decimal" placeholder="0" value="${dr.extraMo || ""}" oninput="dr.extraMo=this.value;updLoanSim()">
+      <div class="chips" style="margin-top:5px">${[2000, 5000, 10000, 20000].map(v => `<button type="button" class="chip-btn sim-extra-chip ${+dr.extraMo === v ? "on" : ""}" data-v="${v}" onclick="dr.extraMo=${v};document.getElementById('simExtraIn').value=${v};updLoanSim()">+${fc(v)}</button>`).join("")}</div>
+      <div id="simRes">${renderLoanSimRes(ln)}</div>
+      <button type="button" class="btn alt" style="margin-top:12px" onclick="openHold(${h.id})">Edit Loan / Log Actual Prepayment</button>`);
+  }
+
+  if (dr.sub === "sched") {
+    const all = calcLoanSchedule(h);
+    const curY = new Date(TK + "T00:00").getFullYear();
+    const curM = new Date(TK + "T00:00").getMonth() + 1;
+    const fyStartY = curM >= 4 ? curY : curY - 1;
+    const fyStart = `${fyStartY}-04`, fyEnd = `${fyStartY + 1}-03`;
+    const curYM = TK.slice(0, 7);
+    const next12End = ymd(new Date(curY, curM + 11, 1)).slice(0, 7);
+    const rows = dr.filter === "fy" ? all.filter(r => r.ym >= fyStart && r.ym <= fyEnd)
+      : dr.filter === "12m" ? all.filter(r => r.ym >= curYM && r.ym <= next12End)
+      : all;
+    return sheetWrap(esc(h.name), `${tabs}
+      <div class="chips" style="margin-bottom:8px">
+        <button type="button" class="chip-btn ${dr.filter === "fy" ? "on" : ""}" onclick="dr.filter='fy';render()">This FY</button>
+        <button type="button" class="chip-btn ${dr.filter === "12m" ? "on" : ""}" onclick="dr.filter='12m';render()">Next 12M</button>
+        <button type="button" class="chip-btn ${dr.filter === "all" ? "on" : ""}" onclick="dr.filter='all';render()">All (${all.length} mo)</button>
+      </div>
+      <div style="overflow-x:auto;max-height:52vh;border:1px solid var(--line);border-radius:12px">
+        <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:right">
+          <thead style="position:sticky;top:0;background:var(--surface-2)">
+            <tr>
+              <th style="text-align:left;padding:7px 8px">Month</th>
+              <th style="padding:7px 6px">RoI</th>
+              <th style="padding:7px 6px">Int</th>
+              <th style="padding:7px 6px">Prin</th>
+              <th style="padding:7px 8px">Closing</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `<tr style="border-top:1px solid var(--line);${r.ym === curYM ? "background:#f0f7ff;font-weight:700" : ""}">
+              <td style="text-align:left;padding:6px 8px;white-space:nowrap">${monthLbl(r.ym).slice(0, 3) + " " + r.ym.slice(2, 4)}</td>
+              <td style="padding:6px 6px" class="num">${r.rate}%</td>
+              <td style="padding:6px 6px" class="num">${fc(r.int)}</td>
+              <td style="padding:6px 6px" class="num">${fc(r.prin)}</td>
+              <td style="padding:6px 8px" class="num">${fc(r.closing)}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`);
+  }
+
+  // FY Tax & As-Of Date Balance Picker
+  const all = calcLoanSchedule(h);
+  const fyMap = {};
+  all.forEach(r => {
+    const [yy, mm] = r.ym.split("-").map(Number);
+    const fyY = mm >= 4 ? yy : yy - 1;
+    const lbl = `FY ${fyY}-${String(fyY + 1).slice(-2)}`;
+    if (!fyMap[lbl]) fyMap[lbl] = { lbl, int: 0, prin: 0, prepay: 0 };
+    fyMap[lbl].int += r.int;
+    fyMap[lbl].prin += r.prin;
+    fyMap[lbl].prepay += r.prepay;
+  });
+  const curY = new Date(TK + "T00:00").getFullYear();
+  const curM = new Date(TK + "T00:00").getMonth() + 1;
+  const curFYStart = curM >= 4 ? curY : curY - 1;
+  const fyList = Object.values(fyMap).filter(x => {
+    const y = parseInt(x.lbl.slice(3, 7), 10);
+    return y <= curFYStart + 1;
+  }).reverse().slice(0, 5);
+  const asOfLn = calcLoan(h, dr.asOf || TK);
+
+  return sheetWrap(esc(h.name), `${tabs}
+    <div class="card" style="margin-bottom:10px">
+      <label style="margin-top:0">Check Balance on Any Date (As-Of)</label>
+      <div class="ledger-row" style="margin-top:4px">
+        <div class="date-wrap"><input type="date" value="${esc(dr.asOf || TK)}" onchange="dr.asOf=this.value;render()"></div>
+        <button type="button" class="btn alt sm" onclick="dr.asOf='${curY}-12-31';render()">31 Dec</button>
+        <button type="button" class="btn alt sm" onclick="dr.asOf='${curFYStart + 1}-03-31';render()">31 Mar</button>
+      </div>
+      ${asOfLn ? `<div class="muted-box" style="margin-top:8px">
+        <div class="row"><span>Balance on <b>${fd(dr.asOf || TK)}</b></span><b class="num" style="font-size:15px">${fm(asOfLn.outstanding)}</b></div>
+        <div class="sub" style="margin-top:2px">Principal: ${fm(asOfLn.principalBal)} · Unposted int: ${fm(asOfLn.unpostedInt)} · RoI: ${asOfLn.activeRate}%</div>
+      </div>` : ""}
+    </div>
+    <div class="sec-h" style="margin-top:4px"><h2>FY Tax Summary (Sec 24b &amp; 80C)</h2></div>
+    <div class="card">
+      ${fyList.map(x => `<div class="li" style="cursor:default">
+        <div class="li-m"><b>${x.lbl}</b><div class="sub">${x.prepay > 0 ? "Includes " + fc(x.prepay) + " prepaid" : "Regular EMIs"}</div></div>
+        <div class="li-r" style="font-size:11.5px">
+          <div class="num">Int (24b): <b>${fc(x.int)}</b></div>
+          <div class="num" style="color:var(--ok)">Prin (80C): <b>${fc(x.prin)}</b></div>
+        </div>
+      </div>`).join("")}
+    </div>`);
 }
 
 function openRates() { dr = { tab: "ppf", list: JSON.parse(JSON.stringify(S.rates)), nd: TK, nr: "" }; sheet = "rates"; render(); }
