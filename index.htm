@@ -722,7 +722,10 @@ function calcLoan(h, asOfStr = TK) {
   const rates = (Array.isArray(h.loanRates) ? h.loanRates : []).filter(x => x && x.d && +x.r > 0).slice().sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   if (!rates.length && h.rate > 0) rates.push({ d: disb[0].d, r: +h.rate });
   const prepays = (Array.isArray(h.prepays) ? h.prepays : []).filter(x => x && x.d && +x.a > 0);
-  const emi = +h.emi || 0, emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
+  const emis = (Array.isArray(h.loanEmis) ? h.loanEmis : []).filter(x => x && x.d && +x.a > 0).slice().sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  if (!emis.length && h.emi > 0) emis.push({ d: disb[0].d, a: +h.emi });
+  let emi = emis.length ? (+emis[0].a || 0) : (+h.emi || 0);
+  const emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
 
   // Index events by YYYY-MM-DD for O(1) daily lookup
   const disbMap = {}, prepMap = {};
@@ -734,8 +737,10 @@ function calcLoan(h, asOfStr = TK) {
   let d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
   let bal = 0, accruedMo = 0, totalDisb = 0, totalPrepaid = 0, totalIntPaid = 0;
   let lastMoInt = 0, lastMoPrin = 0, activeRate = getRateFromList(rates, disb[0].d, +h.rate || 8.5);
-  let rIdx = 0;
+  let rIdx = 0, eIdx = 0;
   while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= disb[0].d) rIdx++;
+  while (eIdx + 1 < emis.length && emis[eIdx + 1].d <= disb[0].d) eIdx++;
+  emi = +emis[eIdx]?.a || emi;
 
   const curYM = asOfStr.slice(0, 7);
   let guard = 0;
@@ -745,6 +750,8 @@ function calcLoan(h, asOfStr = TK) {
     const isMonthEnd = d.getDate() === dim;
     while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= ds) { rIdx++; }
     activeRate = +rates[rIdx]?.r || activeRate;
+    while (eIdx + 1 < emis.length && emis[eIdx + 1].d <= ds) { eIdx++; }
+    if (emis[eIdx] && +emis[eIdx].a > 0) emi = +emis[eIdx].a;
 
     if (disbMap[ds]) { bal += disbMap[ds]; totalDisb += disbMap[ds]; }
 
@@ -806,7 +813,7 @@ function calcLoan(h, asOfStr = TK) {
 
   return {
     outstanding, principalBal: Math.max(0, bal), unpostedInt: Math.max(0, accruedMo),
-    activeRate, monthlyInt: estCurMoInt, monthlyPrin: Math.max(0, emi - estCurMoInt),
+    activeRate, activeEmi: emi, monthlyInt: estCurMoInt, monthlyPrin: Math.max(0, emi - estCurMoInt),
     nextEmiDate: emi > 0 ? ymd(nextDate) : "", monthsLeft, payoffDate, remInt,
     totalDisb, sanctioned, undisbursed: sanctioned > 0 ? Math.max(0, sanctioned - totalDisb) : 0,
     origTenure, elapsedMonths, expectedTotalTenure, tenureDelta,
@@ -1660,7 +1667,11 @@ function vLiabilities() {
         <div class="row" style="flex-wrap:wrap;gap:4px"><span>Paid till today: <b>Prin ${fc(ln.totalPrinPaid)}</b> · <b>Int ${fc(ln.totalIntPaid)}</b></span><span>Full Int: <b>${fc(ln.totalTenureInt)}</b></span></div>
         <div class="row">
           <span>${ln.monthsLeft > 0 ? `Left: <b>${fmtMo(ln.monthsLeft)}</b> · Ends <b>${fdMY(ln.payoffDate)}</b>` : (ln.outstanding <= 1 ? "Closed" : "EMI too low for RoI")}</span>
-          ${ln.origTenure > 0 && ln.monthsLeft > 0 ? `<span style="color:${ln.tenureDelta <= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${ln.tenureDelta <= 0 ? fmtMo(-ln.tenureDelta) + " saved" : "+" + fmtMo(ln.tenureDelta) + " ext."}</span>` : (ln.totalPrepaid > 0 ? `<span style="color:var(--ok)">Prepaid ${fc(ln.totalPrepaid)}</span>` : "")}
+          ${ln.origTenure > 0 && ln.monthsLeft > 0 ? (() => {
+            const emiAmt = +h.emi || 0;
+            const moneySaved = ln.tenureDelta < 0 && emiAmt > 0 ? Math.max(0, (-ln.tenureDelta) * emiAmt - (ln.totalPrepaid || 0)) : 0;
+            return `<span style="text-align:right;line-height:1.15"><span style="display:block;color:${ln.tenureDelta <= 0 ? "var(--ok)" : "var(--bad)"};font-weight:650">${ln.tenureDelta <= 0 ? fmtMo(-ln.tenureDelta) + " saved" : "+" + fmtMo(ln.tenureDelta) + " ext."}</span>${moneySaved > 0 ? `<span class="num" style="display:block;font-size:9.5px;color:var(--muted);font-weight:500">${fc(moneySaved)} saved</span>` : ""}</span>`;
+          })() : (ln.totalPrepaid > 0 ? `<span style="color:var(--ok)">Prepaid ${fc(ln.totalPrepaid)}</span>` : "")}
         </div>
       </div>
       <div class="btn-row" style="margin-top:8px">
@@ -2173,6 +2184,7 @@ function setHoldType(k) {
   if (k === "loan") {
     if (!Array.isArray(dr.disb) || !dr.disb.length) dr.disb = [{ d: TK, a: "" }];
     if (!Array.isArray(dr.loanRates) || !dr.loanRates.length) dr.loanRates = [{ d: TK, r: "" }];
+    if (!Array.isArray(dr.loanEmis)) dr.loanEmis = [];
   }
   if (["fd", "ppf", "ssy", "epf", "sgb"].includes(k) && !dr.startDate) dr.startDate = TK;
   if (k === "fd" && !dr.comp) dr.comp = "q";
@@ -2224,7 +2236,7 @@ function remRow(key, i) { dr[key].splice(i, 1); render(); }
 
 function vHold() {
   if (dr.disb) dr.disb = sortByDate(dr.disb);
-  if (dr.loanRates) dr.loanRates = sortByDate(dr.loanRates);
+  if (dr.loanRates) dr.loanRates = sortByDate(dr.loanRates); if (dr.loanEmis) dr.loanEmis = sortByDate(dr.loanEmis);
   if (dr.prepays) dr.prepays = sortByDate(dr.prepays);
   if (dr.contribs) dr.contribs = sortByDate(dr.contribs);
   const tp = dr.type, gold = tp === "gold", sgb = tp === "sgb", loan = tp === "loan", nps = tp === "nps";
@@ -2298,6 +2310,9 @@ function vHold() {
     ${(dr.disb || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.disb[${i}].d=this.value;dr.disb=sortByDate(dr.disb);render()"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.disb[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('disb',${i})">${ic("trash",13)}</button></div>`).join("")}
     <div class="row" style="margin-top:12px"><label style="margin:0">RoI % History (floating changes)</label><button class="btn alt sm" type="button" onclick="addRow('loanRates',{d:TK,r:''})">${ic("plus",12,2.3)} Rate</button></div>
     ${(dr.loanRates || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.loanRates[${i}].d=this.value;dr.loanRates=sortByDate(dr.loanRates);render()"></div><input type="number" step="0.05" placeholder="RoI %" value="${esc(c.r||"")}" oninput="dr.loanRates[${i}].r=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('loanRates',${i})">${ic("trash",13)}</button></div>`).join("")}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px"><label style="margin:0">EMI Change History (optional)</label><button class="btn alt sm" style="padding:4px 10px;font-size:11px" type="button" onclick="if(!Array.isArray(dr.loanEmis))dr.loanEmis=[];dr.loanEmis.push({d:TK,a:+dr.emi||0});dr.loanEmis=sortByDate(dr.loanEmis);render()">${ic("plus",12,2.3)} EMI</button></div>
+    <div class="sub" style="font-size:10.5px;margin:2px 0 6px">Past months stay on the old EMI; months from each effective date onward use the new EMI.</div>
+    ${(dr.loanEmis || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.loanEmis[${i}].d=this.value;dr.loanEmis=sortByDate(dr.loanEmis);render()"></div><input type="number" step="any" placeholder="New EMI" value="${esc(c.a||"")}" oninput="dr.loanEmis[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('loanEmis',${i})">${ic("trash",13)}</button></div>`).join("")}
     <div class="row" style="margin-top:12px"><label style="margin:0">Prepayments (extra principal)</label><button class="btn alt sm" type="button" onclick="addRow('prepays',{d:TK,a:''})">${ic("plus",12,2.3)} Prepay</button></div>
     ${(dr.prepays || []).map((c, i) => `<div class="ledger-row"><div class="date-wrap"><input type="date" value="${esc(c.d||TK)}" onchange="dr.prepays[${i}].d=this.value;dr.prepays=sortByDate(dr.prepays);render()"></div><input type="number" step="any" placeholder="Amount" value="${esc(c.a||"")}" oninput="dr.prepays[${i}].a=parseFloat(this.value)||0"><button class="btn bad sm" style="padding:10px" type="button" onclick="remRow('prepays',${i})">${ic("trash",13)}</button></div>`).join("")}
     <label>Manual balance (only if no disbursements added)</label><input type="number" step="any" inputmode="decimal" value="${esc(dr.val)}" oninput="dr.val=this.value">`
@@ -2330,6 +2345,7 @@ function saveHold() {
     sanctioned: parseFloat(dr.sanctioned) || 0, origTenure: parseInt(dr.origTenure) || 0, emi: parseFloat(dr.emi) || 0, emiDay: Math.min(28, Math.max(1, parseInt(dr.emiDay) || 5)),
     disb: sortByDate((dr.disb || []).filter(c => c.d && +c.a > 0)),
     loanRates: sortByDate((dr.loanRates || []).filter(c => c.d && +c.r > 0)),
+    loanEmis: sortByDate((dr.loanEmis || []).filter(c => c.d && +c.a > 0)),
     prepays: sortByDate((dr.prepays || []).filter(c => c.d && +c.a > 0))
   };
   if (dr.id) S.holds = S.holds.map(x => x.id == h.id ? h : x); else S.holds.push(h);
