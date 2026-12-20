@@ -532,6 +532,7 @@ let S = {
 };
 let view = "all", RATE = null, MFNAVS = {}, STOCKS = {}, hide = false, tab = "home", wTab = "assets", cfTab = "overview", insTab = "overview", sheet = null;
 let dr = {}, uv = {}, uDate = TK, range = "ALL", chartMode = "nw", cfMonth = ym(new Date());
+let cardFilter = "";
 let aSearch = "", aFilter = "all", aSort = "val", lastChartPts = [];
 
 try {
@@ -1717,9 +1718,13 @@ function vCF() {
   const estDiv = HS().filter(x => (x.type === "stock" || x.type === "goldetf") && x.units > 0 && x.divPerShare > 0).reduce((s, x) => s + x.units * x.divPerShare, 0);
   const ratioIn = (mc.inc + mc.out) > 0 ? mc.inc / (mc.inc + mc.out) * 100 : 50;
 
+  const mCardAll = (S.cardAlerts || []).filter(x => (x.monthKey || String(x.d || "").slice(0, 7)) === cfMonth);
+  const mCardNet = mCardAll.reduce((s, x) => s + (x.txnType === "refund" || x.txnType === "credit" ? -(+x.amt || 0) : (+x.amt || 0)), 0);
+  const mBankAll = (S.bankAlerts || []).filter(x => String(x.d || x.ts || "").slice(0, 7) === cfMonth);
   const switcher = `<div class="seg-lg">
     <button class="${cfTab === "overview" ? "on" : ""}" onclick="cfTab='overview';render()">Overview</button>
     <button class="${cfTab === "sips" ? "on" : ""}" onclick="cfTab='sips';render()">SIPs${sp.pendCnt ? " · " + sp.pendCnt : ""}</button>
+    <button class="${cfTab === "cards" ? "on" : ""}" onclick="cfTab='cards';render()">Cards</button>
     <button class="${cfTab === "entries" ? "on" : ""}" onclick="cfTab='entries';render()">Entries · ${mc.items.length}</button>
   </div>`;
 
@@ -1761,6 +1766,80 @@ function vCF() {
       ${pendEv.length ? `<div class="sec-h"><h2>Pending · ${pendEv.length}</h2><span class="kpi-sub num">${fm(sp.pendAmt)}</span></div><div class="card">${pendEv.map(evRow).join("")}</div>` : ""}
       ${doneEv.length ? `<div class="sec-h"><h2>Done · ${doneEv.length}</h2><span class="kpi-sub num">${fm(sp.doneAmt)}</span></div><div class="card">${doneEv.map(evRow).join("")}</div>` : ""}
     `}`;
+  }
+
+  if (cfTab === "cards") {
+    const byCard = {};
+    mCardAll.forEach(x => {
+      const b = x.bank || "CARD", l = x.last4 || "UNKNOWN";
+      const k = b + "|" + l;
+      if (!byCard[k]) byCard[k] = { key: k, bank: b, last4: l, cnt: 0, gross: 0, ref: 0 };
+      byCard[k].cnt++;
+      if (x.txnType === "refund" || x.txnType === "credit") byCard[k].ref += (+x.amt || 0);
+      else byCard[k].gross += (+x.amt || 0);
+    });
+    const cardList = Object.values(byCard).map(c => ({ ...c, net: c.gross - c.ref })).sort((a, b) => b.net - a.net);
+    const maxNet = Math.max(mCardNet, ...cardList.map(c => c.net), 1);
+    const activeCards = cardFilter && !byCard[cardFilter] ? "" : cardFilter;
+    const shownCardTxns = mCardAll
+      .filter(x => !activeCards || ((x.bank || "CARD") + "|" + (x.last4 || "UNKNOWN")) === activeCards)
+      .slice().sort((a, b) => (a.d < b.d ? 1 : -1));
+    const shownBankAlerts = mBankAll.slice().sort((a, b) => (String(a.ts || a.d) < String(b.ts || b.d) ? 1 : -1));
+    const barColors = ["#5b6ef5", "#2d9f89", "#e08e45", "#a855f7", "#0ea5e9"];
+
+    return `${mbar()}${monthHdr}${switcher}
+    <div class="grid3">
+      <div class="kpi"><span class="kpi-label">Card Spend</span><div class="kpi-val num" style="color:var(--bad)">${fc(Math.max(0, mCardNet))}</div><div class="kpi-sub">${cardList.length} card${cardList.length === 1 ? "" : "s"}</div></div>
+      <div class="kpi"><span class="kpi-label">Card Txns</span><div class="kpi-val num">${mCardAll.length}</div><div class="kpi-sub">${monthLbl(cfMonth)}</div></div>
+      <div class="kpi"><span class="kpi-label">UPI / Bank</span><div class="kpi-val num">${mBankAll.length}</div><div class="kpi-sub">SMS alerts</div></div>
+    </div>
+
+    <div class="btn-row" style="margin:8px 0">
+      <button class="btn alt sm" style="flex:1" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail Cards</button>
+      <button class="btn alt sm" style="flex:1" onclick="pull();toast('Refreshed from Sheet')">${ic("refresh", 12)} Refresh Sheet</button>
+    </div>
+
+    <div class="sec-h"><h2>Card-Wise Spend · ${monthLbl(cfMonth)}</h2>${activeCards ? `<button class="link-btn" style="padding:0;font-size:11px" onclick="cardFilter='';render()">Show all</button>` : `<span class="kpi-sub num">${fm(mCardNet)}</span>`}</div>
+    <div class="card">
+      ${cardList.length ? cardList.map((c, i) => {
+        const pct = Math.max(0, Math.min(100, (c.net / maxNet) * 100));
+        const isSel = activeCards === c.key;
+        return `<div class="li" style="cursor:pointer;${isSel ? "background:rgba(91,110,245,.07);border-radius:10px;padding:8px 8px;margin:0 -4px" : ""}" onclick="cardFilter=(cardFilter==='${esc(c.key)}'?'':'${esc(c.key)}');render()">
+          <div class="li-m">
+            <div class="row"><b style="font-size:13px">${esc(c.bank)} •• ${esc(c.last4)}</b><b class="num" style="font-size:13px">${fm(c.net)}</b></div>
+            <div class="bar" style="height:6px;margin:5px 0"><i style="width:${pct.toFixed(1)}%;background:${barColors[i % barColors.length]}"></i></div>
+            <div class="sub">${c.cnt} txn${c.cnt === 1 ? "" : "s"}${c.ref > 0 ? ` · Gross ${fc(c.gross)} · Refund −${fc(c.ref)}` : ""} · ${mCardNet > 0 ? Math.round((c.net / mCardNet) * 100) : 0}% share</div>
+          </div>
+        </div>`;
+      }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No credit card alerts for ${monthLbl(cfMonth)}. Run <b>Sync Gmail Cards</b> or check your Sheet's <b>CardAlerts</b> tab.</div></div>`}
+    </div>
+
+    <div class="sec-h"><h2>Card Transactions${activeCards ? " · " + esc(activeCards.replace("|", " •• ")) : ""} (${shownCardTxns.length})</h2></div>
+    <div class="card">
+      ${shownCardTxns.length ? shownCardTxns.map(x => {
+        const isRef = x.txnType === "refund" || x.txnType === "credit";
+        const label = x.merchant || x.subject || (x.bank + " Card Txn");
+        return `<div class="li" style="cursor:default">
+          <div class="li-ic" style="background:${isRef ? "#dcf4ee" : "#ffe8ee"};color:${isRef ? "var(--ok)" : "var(--bad)"}">${ic(isRef ? "check" : "card", 13)}</div>
+          <div class="li-m"><b>${esc(label)}</b><div class="sub">${fdShort(x.d)} · ${esc(x.bank)} •• ${esc(x.last4)}</div></div>
+          <div class="li-r"><b class="num" style="color:${isRef ? "var(--ok)" : "var(--bad)"}">${isRef ? "+" : "−"}${fm(x.amt)}</b></div>
+        </div>`;
+      }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No card transactions found for this filter.</div></div>`}
+    </div>
+
+    <div class="sec-h"><h2>Bank UPI / SMS Alerts (${shownBankAlerts.length})</h2></div>
+    <div class="card">
+      ${shownBankAlerts.length ? shownBankAlerts.map(x => {
+        const isCr = x.txnType === "credit";
+        const isDb = x.txnType === "debit";
+        const sub = `${x.d ? fdShort(x.d) : ""}${x.ts && x.ts.length >= 16 ? " " + x.ts.slice(11, 16) : ""}${x.member ? " · " + esc(x.member) : ""}${x.bal > 0 ? " · Bal " + fm(x.bal) : ""}`;
+        return `<div class="li" style="cursor:default">
+          <div class="li-ic" style="background:${isCr ? "#dcf4ee" : "#eef2ff"};color:${isCr ? "var(--ok)" : "var(--ink)"}">${ic("bank", 13)}</div>
+          <div class="li-m"><b>${esc(x.bank || "BANK")}${x.last4 ? " •• " + esc(x.last4) : ""}</b><div class="sub">${sub}</div></div>
+          <div class="li-r"><b class="num" style="color:${isCr ? "var(--ok)" : isDb ? "var(--bad)" : "var(--ink)"}">${isCr ? "+" : isDb ? "−" : ""}${fm(x.amt)}</b></div>
+        </div>`;
+      }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No bank SMS alerts logged for ${monthLbl(cfMonth)} yet.</div></div>`}
+    </div>`;
   }
 
   if (cfTab === "entries") {
@@ -1818,7 +1897,20 @@ function vCF() {
       <span>Pending <b>${fc(sp.pendAmt)}</b> (${sp.pendCnt})</span>
     </div>
   </div>
+  <div class="card" style="margin-top:8px;cursor:pointer" onclick="cfTab='cards';render()">
+    <div class="row"><b style="font-size:12.5px">Card Spend · ${monthLbl(cfMonth)}</b><span class="link-btn" style="padding:0;font-size:11.5px">${mCardAll.length} txns · View ›</span></div>
+    <div class="row" style="margin-top:4px"><span class="sub">${mBankAll.length} Bank UPI SMS alert${mBankAll.length === 1 ? "" : "s"}</span><b class="num" style="color:${mCardNet > 0 ? "var(--bad)" : "var(--ink)"}">${fm(Math.max(0, mCardNet))}</b></div>
+  </div>
   ${quickChips}`;
+}
+function syncCardAlertsUI() {
+  if (!GS) { toast("Connect Google Sheet first"); return; }
+  toast("Scanning Gmail for card alerts…");
+  srv("syncCardAlerts", 45).then(res => {
+    if (!res || !res.ok) { toast((res && res.error) || "Sync failed"); return; }
+    toast(`Synced · +${res.added || 0} new card alert${(res.added || 0) === 1 ? "" : "s"}`);
+    pull();
+  }).catch(err => toast("Sync error: " + (err && err.message || err)));
 }
 function toggleCFPaid(id) {
   const c = S.cf.find(x => x.id == id); if (!c) return;
