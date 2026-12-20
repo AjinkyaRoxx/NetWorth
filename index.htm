@@ -532,7 +532,7 @@ let S = {
 };
 let view = "all", RATE = null, MFNAVS = {}, STOCKS = {}, hide = false, tab = "home", wTab = "assets", cfTab = "overview", insTab = "overview", sheet = null;
 let dr = {}, uv = {}, uDate = TK, range = "ALL", chartMode = "nw", cfMonth = ym(new Date());
-let cardFilter = "", cardMode = "calendar", cycleScope = "current";
+let cardFilter = "", cardMode = "calendar", cycleScope = "current", allTxKind = "all";
 let aSearch = "", aFilter = "all", aSort = "val", lastChartPts = [];
 
 try {
@@ -1718,9 +1718,11 @@ function vCF() {
   const estDiv = HS().filter(x => (x.type === "stock" || x.type === "goldetf") && x.units > 0 && x.divPerShare > 0).reduce((s, x) => s + x.units * x.divPerShare, 0);
   const ratioIn = (mc.inc + mc.out) > 0 ? mc.inc / (mc.inc + mc.out) * 100 : 50;
 
-  const mCardAll = (S.cardAlerts || []).filter(x => (x.monthKey || String(x.d || "").slice(0, 7)) === cfMonth);
+  const viewCardAll = (S.cardAlerts || []).filter(x => cardMatchesView(x.bank, x.last4));
+  const viewBankAll = (S.bankAlerts || []).filter(x => bankAlertMatchesView(x));
+  const mCardAll = viewCardAll.filter(x => (x.monthKey || String(x.d || "").slice(0, 7)) === cfMonth);
   const mCardNet = mCardAll.reduce((s, x) => s + (x.txnType === "refund" || x.txnType === "credit" ? -(+x.amt || 0) : (+x.amt || 0)), 0);
-  const mBankAll = (S.bankAlerts || []).filter(x => String(x.d || x.ts || "").slice(0, 7) === cfMonth);
+  const mBankAll = viewBankAll.filter(x => String(x.d || x.ts || "").slice(0, 7) === cfMonth);
   const switcher = `<div class="seg-lg">
     <button class="${cfTab === "overview" ? "on" : ""}" onclick="cfTab='overview';render()">Overview</button>
     <button class="${cfTab === "sips" ? "on" : ""}" onclick="cfTab='sips';render()">SIPs${sp.pendCnt ? " · " + sp.pendCnt : ""}</button>
@@ -1769,10 +1771,10 @@ function vCF() {
   }
 
   if (cfTab === "cards") {
-    const allCardTxns = S.cardAlerts || [];
+    const allCardTxns = viewCardAll;
     const keySet = new Set();
     allCardTxns.forEach(x => keySet.add((x.bank || "CARD").toUpperCase() + "|" + (x.last4 || "UNKNOWN")));
-    (S.cardSettings || []).forEach(c => { if (c.last4) keySet.add((c.bank || "CARD").toUpperCase() + "|" + c.last4); });
+    (S.cardSettings || []).forEach(c => { if (c.last4 && cardMatchesView(c.bank, c.last4)) keySet.add((c.bank || "CARD").toUpperCase() + "|" + c.last4); });
     const allKeys = [...keySet].sort();
 
     const refToday = new Date();
@@ -1848,8 +1850,9 @@ function vCF() {
     const shownBankAlerts = mBankAll.slice().sort((a, b) => (String(a.ts || a.d) < String(b.ts || b.d) ? 1 : -1));
 
     const modeBar = `<div class="seg-lg" style="margin:8px 0">
-      <button class="${cardMode === "calendar" ? "on" : ""}" onclick="cardMode='calendar';render()">Calendar Month</button>
-      <button class="${cardMode === "cycle" ? "on" : ""}" onclick="cardMode='cycle';render()">Billing Cycle</button>
+      <button class="${cardMode === "calendar" ? "on" : ""}" onclick="cardMode='calendar';render()">Month</button>
+      <button class="${cardMode === "cycle" ? "on" : ""}" onclick="cardMode='cycle';render()">Cycle</button>
+      <button class="${cardMode === "allmonths" ? "on" : ""}" onclick="cardMode='allmonths';render()">All Months</button>
     </div>`;
 
     const kpiHtml = cardMode === "calendar"
@@ -1910,13 +1913,74 @@ function vCF() {
           </div>
         </div>`;
       }
-    }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No credit card alerts for this view yet. Run <b>Sync Gmail Cards</b> or check your Sheet's <b>CardAlerts</b> tab.</div></div>`;
+    }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No credit card alerts assigned to this member yet. Switch to <b>Family</b> and tap <b>Edit</b> on each card to assign its member.</div></div>`;
 
     const cycFilterChips = cardMode === "cycle" ? `<div class="chips" style="margin:6px 0 2px">
       <button class="chip-btn ${cycleScope === "current" ? "on" : ""}" onclick="cycleScope='current';render()">Current Cycle</button>
       <button class="chip-btn ${cycleScope === "last" ? "on" : ""}" onclick="cycleScope='last';render()">Last Statement</button>
       <button class="chip-btn ${cycleScope === "all" ? "on" : ""}" onclick="cycleScope='all';render()">All</button>
     </div>` : "";
+
+    if (cardMode === "allmonths") {
+      const combined = [];
+      if (allTxKind === "all" || allTxKind === "cards") {
+        viewCardAll.forEach(x => {
+          const mk = (x.monthKey || String(x.d || "").slice(0, 7)) || "Unknown";
+          const isRef = x.txnType === "refund" || x.txnType === "credit";
+          combined.push({
+            mk, sortKey: String(x.d || "") + " 00:00:00", kind: "card",
+            title: x.merchant || x.subject || (x.bank + " Card Txn"),
+            sub: `${fdShort(x.d)} · ${esc(x.bank)} •• ${esc(x.last4)}${isUpiCardTxn(x) ? ` <span class="badge" style="font-size:9px;padding:1px 5px;vertical-align:1px">UPI</span>` : ""}`,
+            amt: +x.amt || 0, isIn: isRef, isOut: !isRef, icName: isRef ? "check" : "card"
+          });
+        });
+      }
+      if (allTxKind === "all" || allTxKind === "bank") {
+        viewBankAll.forEach(x => {
+          const dt = String(x.d || (x.ts || "").slice(0, 10));
+          const mk = dt.slice(0, 7) || "Unknown";
+          const isCr = x.txnType === "credit", isDb = x.txnType === "debit";
+          combined.push({
+            mk, sortKey: String(x.ts || dt), kind: "bank",
+            title: `${x.bank || "BANK"}${x.last4 ? " •• " + x.last4 : ""} UPI/SMS`,
+            sub: `${dt ? fdShort(dt) : ""}${x.ts && x.ts.length >= 16 ? " " + x.ts.slice(11, 16) : ""}${x.member ? " · " + esc(x.member) : ""}${x.bal > 0 ? " · Bal " + fm(x.bal) : ""}`,
+            amt: +x.amt || 0, isIn: isCr, isOut: isDb, icName: "bank"
+          });
+        });
+      }
+      const byMK = {};
+      combined.forEach(t => { (byMK[t.mk] = byMK[t.mk] || []).push(t); });
+      const mks = Object.keys(byMK).sort().reverse();
+      const totalCardNetAll = viewCardAll.reduce((s, x) => s + (x.txnType === "refund" || x.txnType === "credit" ? -(+x.amt || 0) : (+x.amt || 0)), 0);
+      const totalBankDebitAll = viewBankAll.reduce((s, x) => s + (x.txnType === "debit" ? (+x.amt || 0) : 0), 0);
+
+      const groupsHtml = mks.length ? mks.map(mk => {
+        const items = byMK[mk].sort((a, b) => (a.sortKey < b.sortKey ? 1 : -1));
+        const mCard = items.filter(t => t.kind === "card").reduce((s, t) => s + (t.isIn ? -t.amt : t.amt), 0);
+        const mBankD = items.filter(t => t.kind === "bank" && t.isOut).reduce((s, t) => s + t.amt, 0);
+        const mLabel = /^\d{4}-\d{2}$/.test(mk) ? monthLbl(mk) : mk;
+        return `<div class="sec-h"><h2>${esc(mLabel)} · ${items.length}</h2><span class="kpi-sub num">${mCard > 0 ? "Card " + fc(mCard) : ""}${mCard > 0 && mBankD > 0 ? " · " : ""}${mBankD > 0 ? "UPI " + fc(mBankD) : ""}</span></div>
+        <div class="card">${items.map(t => `<div class="li" style="cursor:default">
+          <div class="li-ic" style="background:${t.isIn ? "#dcf4ee" : t.kind === "card" ? "#ffe8ee" : "#eef2ff"};color:${t.isIn ? "var(--ok)" : t.isOut ? "var(--bad)" : "var(--ink)"}">${ic(t.icName, 13)}</div>
+          <div class="li-m"><b>${esc(t.title)}</b><div class="sub">${t.sub}</div></div>
+          <div class="li-r"><b class="num" style="color:${t.isIn ? "var(--ok)" : t.isOut ? "var(--bad)" : "var(--ink)"}">${t.isIn ? "+" : t.isOut ? "−" : ""}${fm(t.amt)}</b></div>
+        </div>`).join("")}</div>`;
+      }).join("") : `<div class="card empty" style="padding:18px 8px"><div class="sub">No card or UPI transactions found for this member yet.</div></div>`;
+
+      return `${mbar()}${switcher}${modeBar}
+      <div class="grid3">
+        <div class="kpi"><span class="kpi-label">Months</span><div class="kpi-val num">${mks.length}</div><div class="kpi-sub">${combined.length} txns</div></div>
+        <div class="kpi"><span class="kpi-label">Card Total</span><div class="kpi-val num" style="color:var(--bad)">${fc(Math.max(0, totalCardNetAll))}</div><div class="kpi-sub">All months</div></div>
+        <div class="kpi"><span class="kpi-label">UPI Debits</span><div class="kpi-val num">${fc(totalBankDebitAll)}</div><div class="kpi-sub">All months</div></div>
+      </div>
+      <div class="chips" style="margin:8px 0">
+        <button class="chip-btn ${allTxKind === "all" ? "on" : ""}" onclick="allTxKind='all';render()">All</button>
+        <button class="chip-btn ${allTxKind === "cards" ? "on" : ""}" onclick="allTxKind='cards';render()">Credit Cards</button>
+        <button class="chip-btn ${allTxKind === "bank" ? "on" : ""}" onclick="allTxKind='bank';render()">Bank UPI / SMS</button>
+        <button class="chip-btn" onclick="syncCardAlertsUI()">${ic("refresh", 11)} Sync Gmail</button>
+      </div>
+      ${groupsHtml}`;
+    }
 
     return `${mbar()}${cardMode === "calendar" ? monthHdr : ""}${switcher}${modeBar}${kpiHtml}
 
@@ -2031,6 +2095,25 @@ function syncCardAlertsUI() {
 function getCardSetting(bank, last4) {
   const b = String(bank || "").toUpperCase(), l = String(last4 || "");
   return (S.cardSettings || []).find(c => String(c.bank || "").toUpperCase() === b && String(c.last4 || "") === l) || null;
+}
+function activeViewMemberName_() {
+  if (view === "all") return "";
+  const m = (S.mems || []).find(x => x.id == view);
+  return m ? String(m.name || "").trim().toLowerCase() : "";
+}
+function cardMatchesView(bank, last4) {
+  if (view === "all") return true;
+  const vm = activeViewMemberName_();
+  if (!vm) return true;
+  const cfg = getCardSetting(bank, last4);
+  if (!cfg || !cfg.member) return false;
+  return String(cfg.member).trim().toLowerCase() === vm;
+}
+function bankAlertMatchesView(x) {
+  if (view === "all") return true;
+  const vm = activeViewMemberName_();
+  if (!vm) return true;
+  return String((x && x.member) || "").trim().toLowerCase() === vm;
 }
 function isUpiCardTxn(x) {
   return /\b(upi|rupay)\b/i.test(String((x.merchant || "") + " " + (x.subject || "")));
