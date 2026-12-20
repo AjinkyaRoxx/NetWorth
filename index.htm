@@ -227,6 +227,166 @@ nav button.mid{flex:none;margin:0 6px;background:var(--ink);color:#fff;width:42p
 .empty-ic{width:56px;height:56px;border-radius:18px;background:linear-gradient(135deg,var(--ice),var(--thistle));display:grid;place-items:center;margin:0 auto 12px;color:var(--ink)}
 #toast{position:fixed;top:calc(14px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%) translateY(-8px);background:var(--ink);color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;font-weight:650;opacity:0;transition:.2s;pointer-events:none;z-index:50;box-shadow:0 8px 24px rgba(15,23,42,.22)}
 #toast.s{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* ========== Responsive Laptop / Desktop Workspace (>= 960px) ========== */
+@media (min-width: 960px) {
+  body {
+    padding-bottom: 44px;
+    padding-left: 236px;
+    background-image:
+      radial-gradient(900px 480px at 18% 0%, rgba(189,224,254,.42), transparent 65%),
+      radial-gradient(760px 420px at 96% 8%, rgba(205,180,219,.30), transparent 65%),
+      radial-gradient(640px 360px at 60% 100%, rgba(255,200,221,.20), transparent 65%);
+  }
+  .shell {
+    max-width: 1340px;
+    margin: 0 auto;
+    padding: 18px 36px 32px;
+  }
+  .topbar {
+    padding: 4px 0 18px;
+    border-bottom: 1px solid rgba(212,222,236,.75);
+    margin-bottom: 20px;
+  }
+  .brand-t b { font-size: 17px; letter-spacing: -0.02em; }
+  .icon-btn { width: 38px; height: 38px; border-radius: 12px; transition: background .15s, border-color .15s, transform .12s; }
+  .icon-btn:hover { background: var(--surface-2); border-color: var(--line-strong); transform: translateY(-1px); }
+
+  /* Convert floating bottom bar into sleek left sidebar */
+  nav {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: 236px;
+    padding: 20px 14px;
+    align-items: stretch;
+    justify-content: flex-start;
+    background: rgba(255,255,255,.86);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-right: 1px solid rgba(212,222,236,.85);
+    box-shadow: 4px 0 28px rgba(15,23,42,.035);
+    pointer-events: auto;
+  }
+  .nav-inner {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    max-width: none;
+    height: 100%;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 74px 0 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  nav button {
+    flex: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 10px 14px;
+    border-radius: 12px;
+    color: var(--ink-2);
+    transition: background .14s, color .14s;
+  }
+  nav button:hover {
+    background: rgba(240,244,250,.9);
+    color: var(--ink);
+  }
+  nav button.on {
+    color: var(--ink);
+    font-weight: 700;
+    background: linear-gradient(135deg, rgba(189,224,254,.55), rgba(205,180,219,.38));
+    box-shadow: inset 0 0 0 1px rgba(162,210,255,.55);
+  }
+  nav button.mid {
+    order: -1;
+    width: 100%;
+    height: 42px;
+    margin: 0 0 14px;
+    padding: 0 14px;
+    border-radius: 12px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 650;
+    justify-content: center;
+    gap: 7px;
+    box-shadow: 0 6px 16px rgba(15,23,42,.16);
+  }
+  nav button.mid:hover {
+    background: #1e293b;
+    color: #fff;
+  }
+  nav button.mid::after {
+    content: "Quick Add";
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  /* Widescreen Bento grids & card polish */
+  .bento-home {
+    grid-template-columns: 1.55fr 1fr;
+    gap: 18px;
+    align-items: stretch;
+  }
+  .card {
+    padding: 18px 20px;
+    box-shadow: 0 1px 3px rgba(15,23,42,.04), 0 8px 26px rgba(15,23,42,.045);
+  }
+  .hero-val { font-size: 36px; letter-spacing: -0.03em; }
+  .sec-h h2 { font-size: 16px; }
+  .li[onclick]:hover {
+    background: rgba(240,244,250,.72);
+    border-radius: 10px;
+    margin: 0 -10px;
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+
+  /* Centered executive modal dialogs instead of mobile bottom sheets */
+  .sheet-bg {
+    align-items: center;
+    padding: 24px;
+  }
+  .sheet {
+    max-width: 640px;
+    border-radius: 22px;
+    padding: 22px 26px 26px;
+    max-height: 86vh;
+    box-shadow: 0 24px 64px rgba(15,23,42,.22);
+    animation: modalPop .16s ease-out;
+  }
+  .grabber { display: none; }
+  @keyframes modalPop {
+    from { transform: scale(.97) translateY(8px); opacity: .65; }
+    to { transform: scale(1) translateY(0); opacity: 1; }
+  }
+
+  /* Subtle desktop scrollbars */
+  .sheet::-webkit-scrollbar, body::-webkit-scrollbar { width: 8px; height: 8px; }
+  .sheet::-webkit-scrollbar-thumb, body::-webkit-scrollbar-thumb { background: rgba(100,116,139,.28); border-radius: 99px; }
+  .sheet::-webkit-scrollbar-track, body::-webkit-scrollbar-track { background: transparent; }
+
+  #toast {
+    left: calc(50% + 118px);
+    top: 20px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .shell { padding: 20px 44px 36px; }
+  .bento-home { grid-template-columns: 1.7fr 1fr; gap: 20px; }
+}
 </style>
 </head>
 <body>
