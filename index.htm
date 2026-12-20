@@ -1720,7 +1720,8 @@ function vCF() {
 
   const viewCardAll = (S.cardAlerts || []).filter(x => cardMatchesView(x.bank, x.last4));
   const viewBankAll = (S.bankAlerts || []).filter(x => bankAlertMatchesView(x));
-  const mCardAll = viewCardAll.filter(x => (x.monthKey || String(x.d || "").slice(0, 7)) === cfMonth);
+  const normMK_ = x => /^\d{4}-\d{2}$/.test(String(x.monthKey || "")) ? String(x.monthKey) : String(x.d || "").slice(0, 7);
+  const mCardAll = viewCardAll.filter(x => normMK_(x) === cfMonth);
   const mCardNet = mCardAll.reduce((s, x) => s + (x.txnType === "refund" || x.txnType === "credit" ? -(+x.amt || 0) : (+x.amt || 0)), 0);
   const mBankAll = viewBankAll.filter(x => String(x.d || x.ts || "").slice(0, 7) === cfMonth);
   const switcher = `<div class="seg-lg">
@@ -1789,7 +1790,7 @@ function vCF() {
       const lastDue = nextDueDateAfter(lastCyc.end, dDay);
 
       const txnsAll = allCardTxns.filter(x => ((x.bank || "CARD").toUpperCase() + "|" + (x.last4 || "UNKNOWN")) === k);
-      const calTxns = txnsAll.filter(x => (x.monthKey || String(x.d || "").slice(0, 7)) === cfMonth);
+      const calTxns = txnsAll.filter(x => normMK_(x) === cfMonth);
       const curTxns = txnsAll.filter(x => x.d >= curCyc.start && x.d <= curCyc.end);
       const lastTxns = txnsAll.filter(x => x.d >= lastCyc.start && x.d <= lastCyc.end);
 
@@ -1849,6 +1850,9 @@ function vCF() {
     shownCardTxns.sort((a, b) => (a.d < b.d ? 1 : -1));
     const shownBankAlerts = mBankAll.slice().sort((a, b) => (String(a.ts || a.d) < String(b.ts || b.d) ? 1 : -1));
 
+    const hiddenUnassigned = (view !== "all" && (S.cardAlerts || []).length > 0 && viewCardAll.length === 0)
+      ? `<div class="muted-box" style="margin:6px 0;padding:8px 10px;background:#fff8eb;border:1px solid rgba(217,119,6,.3);font-size:11.5px"><b>${(S.cardAlerts || []).length}</b> card alert${(S.cardAlerts || []).length === 1 ? "" : "s"} found in Sheet, but not assigned to this member yet. Tap <b>Family</b> above, then <b>Edit</b> on each card to assign its member.</div>`
+      : "";
     const modeBar = `<div class="seg-lg" style="margin:8px 0">
       <button class="${cardMode === "calendar" ? "on" : ""}" onclick="cardMode='calendar';render()">Month</button>
       <button class="${cardMode === "cycle" ? "on" : ""}" onclick="cardMode='cycle';render()">Cycle</button>
@@ -1925,7 +1929,7 @@ function vCF() {
       const combined = [];
       if (allTxKind === "all" || allTxKind === "cards") {
         viewCardAll.forEach(x => {
-          const mk = (x.monthKey || String(x.d || "").slice(0, 7)) || "Unknown";
+          const mk = normMK_(x) || "Unknown";
           const isRef = x.txnType === "refund" || x.txnType === "credit";
           combined.push({
             mk, sortKey: String(x.d || "") + " 00:00:00", kind: "card",
@@ -1982,7 +1986,7 @@ function vCF() {
       ${groupsHtml}`;
     }
 
-    return `${mbar()}${cardMode === "calendar" ? monthHdr : ""}${switcher}${modeBar}${kpiHtml}
+    return `${mbar()}${cardMode === "calendar" ? monthHdr : ""}${switcher}${modeBar}${hiddenUnassigned}${kpiHtml}
 
     <div class="btn-row" style="margin:8px 0">
       <button class="btn alt sm" style="flex:1" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail Cards</button>
