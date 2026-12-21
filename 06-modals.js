@@ -608,7 +608,10 @@ function calcLoanSchedule(h) {
   const rates = sortByDate((Array.isArray(h.loanRates) ? h.loanRates : []).filter(x => x && x.d && +x.r > 0));
   if (!rates.length && h.rate > 0) rates.push({ d: disb[0].d, r: +h.rate });
   const prepays = sortByDate((Array.isArray(h.prepays) ? h.prepays : []).filter(x => x && x.d && +x.a > 0));
-  const emi = +h.emi || 0, emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
+  const emis = sortByDate((Array.isArray(h.loanEmis) ? h.loanEmis : []).filter(x => x && x.d && +x.a > 0));
+  if (!emis.length && h.emi > 0) emis.push({ d: disb[0].d, a: +h.emi });
+  let emi = emis.length ? (+emis[0].a || 0) : (+h.emi || 0);
+  const emiDay = Math.min(28, Math.max(1, +h.emiDay || 5));
 
   const disbMap = {}, prepMap = {};
   disb.forEach(x => { disbMap[x.d] = (disbMap[x.d] || 0) + (+x.a); });
@@ -616,9 +619,11 @@ function calcLoanSchedule(h) {
 
   const start = new Date(disb[0].d + "T00:00");
   let d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-  let bal = 0, accruedMo = 0, rIdx = 0;
+  let bal = 0, accruedMo = 0, rIdx = 0, eIdx = 0;
   let activeRate = getRateFromList(rates, disb[0].d, +h.rate || 8.5);
   while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= disb[0].d) rIdx++;
+  while (eIdx + 1 < emis.length && emis[eIdx + 1].d <= disb[0].d) eIdx++;
+  if (emis[eIdx] && +emis[eIdx].a > 0) emi = +emis[eIdx].a;
 
   const rows = [];
   let curYM = ymd(d).slice(0, 7);
@@ -633,15 +638,22 @@ function calcLoanSchedule(h) {
     while (rIdx + 1 < rates.length && rates[rIdx + 1].d <= ds) rIdx++;
     activeRate = +rates[rIdx]?.r || activeRate;
     moRate = activeRate;
+    while (eIdx + 1 < emis.length && emis[eIdx + 1].d <= ds) eIdx++;
+    if (emis[eIdx] && +emis[eIdx].a > 0) emi = +emis[eIdx].a;
 
     if (disbMap[ds]) { bal += disbMap[ds]; moDisb += disbMap[ds]; }
-    if (bal > 0 && d.getDate() === emiDay && emi > 0) {
-      const pay = Math.min(bal + accruedMo, emi);
-      const ip = Math.min(accruedMo, pay);
-      const pp = Math.max(0, pay - ip);
-      bal = Math.max(0, bal + accruedMo - pay);
-      accruedMo = 0;
-      moEmi += pay; moPrin += pp;
+    if ((bal > 0 || accruedMo > 0) && d.getDate() === emiDay && emi > 0) {
+      if (bal + accruedMo <= emi) {
+        const pay = bal + accruedMo;
+        bal = 0;
+        accruedMo = 0;
+        moEmi += pay;
+      } else {
+        // Reduce principal directly; keep H1 accruedMo separate until month-end (no H1->H2 compounding)
+        const pay = Math.min(bal, emi);
+        bal = Math.max(0, bal - pay);
+        moEmi += pay;
+      }
     }
     if (prepMap[ds] && bal > 0) {
       const pp = Math.min(bal, prepMap[ds]);
