@@ -145,14 +145,22 @@ function calcLoan(h, asOfStr = TK) {
 
     if (disbMap[ds]) { bal += disbMap[ds]; totalDisb += disbMap[ds]; }
 
-    // Daily reducing interest (calculated on exact end-of-day balance BEFORE month-end capitalization)
-    if (bal > 0 && d.getDate() === emiDay && emi > 0) {
-      const pay = Math.min(bal + accruedMo, emi);
-      const intPortion = Math.min(accruedMo, pay);
-      const prinPortion = Math.max(0, pay - intPortion);
-      bal = Math.max(0, bal + accruedMo - pay);
-      accruedMo = 0;
-      if (ds.slice(0, 7) === curYM || lastMoPrin === 0) { lastMoPrin = prinPortion; }
+    // Daily reducing balance (Indian banks):
+    // H1 (days 1..emiDay-1) accrues into accruedMo WITHOUT adding to bal.
+    // On emiDay, EMI reduces principal (bal) directly; H2 (emiDay..monthEnd) does NOT compound H1 interest.
+    // Total month interest (H1 + H2) is posted to bal once at month-end.
+    if ((bal > 0 || accruedMo > 0) && d.getDate() === emiDay && emi > 0) {
+      if (bal + accruedMo <= emi) {
+        const pay = bal + accruedMo;
+        const prinPortion = Math.max(0, pay - accruedMo);
+        bal = 0;
+        accruedMo = 0;
+        if (ds.slice(0, 7) === curYM || lastMoPrin === 0) { lastMoPrin = prinPortion; }
+      } else {
+        const pay = Math.min(bal, emi);
+        bal = Math.max(0, bal - pay);
+        if (ds.slice(0, 7) === curYM || lastMoPrin === 0) { lastMoPrin = pay; }
+      }
     }
     if (prepMap[ds] && bal > 0) {
       const pp = Math.min(bal, prepMap[ds]);
