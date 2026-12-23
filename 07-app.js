@@ -23,7 +23,7 @@ function render() {
   ).join("");
   const viewFn = { home: vHome, wealth: vWealth, upd: vUpd, cf: vCF, ins: vIns, set: vSet }[tab] || vHome;
   $("#app").innerHTML = viewFn();
-  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : sheet === "famhold" ? vFamHold() : sheet === "csvimp" ? vCSVImport() : sheet === "cardset" ? vCardSet() : "";
+  $("#sh").innerHTML = sheet === "act" ? vAct() : sheet === "hold" ? vHold() : sheet === "acc" ? vAcc() : sheet === "mem" ? vMem() : sheet === "goal" ? vGoal() : sheet === "targets" ? vTargets() : sheet === "rates" ? vRates() : sheet === "cf" ? vCFEdit() : sheet === "divsync" ? vDivSync() : sheet === "sip" ? vSIP() : sheet === "holidays" ? vHolidays() : sheet === "policy" ? vPolicy() : sheet === "bill" ? vBill() : sheet === "transfer" ? vTransfer() : sheet === "loandet" ? vLoanDet() : sheet === "famhold" ? vFamHold() : sheet === "csvimp" ? vCSVImport() : sheet === "cardset" ? vCardSet() : sheet === "stmtcsv" ? vStmtImport() : "";
 }
 function mbar() {
   return `<div class="mbar">

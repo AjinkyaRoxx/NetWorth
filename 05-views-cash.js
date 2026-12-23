@@ -310,8 +310,9 @@ function vCF() {
     return `${mbar()}${cardMode === "calendar" ? monthHdr : ""}${switcher}${modeBar}${hiddenUnassigned}${kpiHtml}
 
     <div class="btn-row" style="margin:8px 0">
-      <button class="btn alt sm" style="flex:1" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail Cards</button>
-      <button class="btn alt sm" style="flex:1" onclick="pull();toast('Refreshed from Sheet')">${ic("refresh", 12)} Refresh Sheet</button>
+      <button class="btn alt sm" style="flex:1" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail</button>
+      <button class="btn alt sm" style="flex:1" onclick="openStmtImport()">${ic("plus", 12)} Import CSV</button>
+      <button class="btn alt sm" style="flex:1" onclick="pull();toast('Refreshed from Sheet')">${ic("refresh", 12)} Refresh</button>
     </div>
 
     <div class="sec-h"><h2>${cardMode === "calendar" ? "Card-Wise Spend · " + monthLbl(cfMonth) : "Cards & Billing Cycles"}</h2>${activeCards ? `<button class="link-btn" style="padding:0;font-size:11px" onclick="cardFilter='';render()">Show all</button>` : `<span class="kpi-sub">${visibleCards.length} card${visibleCards.length === 1 ? "" : "s"}</span>`}</div>
@@ -496,3 +497,194 @@ function toggleCFPaid(id) {
   save(); toast(c.status === "paid" ? "Marked Paid" : "Marked Unpaid"); render();
 }
 
+
+
+// ---------- Bank & Credit Card Statement CSV Importer (Smart Dedupe) ----------
+function parseStmtCsvLine_(line) {
+  const out = []; let cur = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+    else if (ch === ',' && !q) { out.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+function parseStmtDate_(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (m) return m[1] + "-" + String(m[2]).padStart(2, "0") + "-" + String(m[3]).padStart(2, "0");
+  const months = { jan:"01",feb:"02",mar:"03",apr:"04",may:"05",jun:"06",jul:"07",aug:"08",sep:"09",oct:"10",nov:"11",dec:"12" };
+  m = s.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3})[-\/\s](\d{2,4})/);
+  if (m && months[m[2].toLowerCase()]) {
+    const yy = m[3].length === 2 ? "20" + m[3] : m[3];
+    return yy + "-" + months[m[2].toLowerCase()] + "-" + String(m[1]).padStart(2, "0");
+  }
+  m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
+  if (m) {
+    const yy = m[3].length === 2 ? "20" + m[3] : m[3];
+    return yy + "-" + String(m[2]).padStart(2, "0") + "-" + String(m[1]).padStart(2, "0");
+  }
+  return "";
+}
+function parseStmtNum_(v) {
+  const s = String(v || "").replace(/[₹,\s]|INR|RS\.?|CR|DR/gi, "").trim();
+  const n = parseFloat(s);
+  return isFinite(n) ? Math.abs(n) : 0;
+}
+function parseStmtCsv_(text, opts) {
+  const lines = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return { rows: [], error: "CSV is empty" };
+  // Find header row (first row mentioning date + amount/debit/withdrawal/narration/description)
+  let hi = -1;
+  for (let i = 0; i < Math.min(lines.length, 30); i++) {
+    const low = lines[i].toLowerCase();
+    if (low.includes("date") && (low.includes("debit") || low.includes("withdrawal") || low.includes("credit") || low.includes("deposit") || low.includes("amount") || low.includes("narration") || low.includes("description"))) {
+      hi = i; break;
+    }
+  }
+  if (hi < 0) return { rows: [], error: "Could not detect header row (need Date + Amount/Debit/Credit columns)." };
+  const hdr = parseStmtCsvLine_(lines[hi]).map(h => h.toLowerCase().replace(/[^a-z0-9/]+/g, " ").trim());
+  const findCol = pats => hdr.findIndex(h => pats.some(p => p.test(h)));
+  const iDate = findCol([/^txn date$/, /^transaction date$/, /^date$/, /value date/, /date/]);
+  const iDesc = findCol([/narration/, /particulars/, /description/, /remarks/, /merchant/, /details/]);
+  const iDr = findCol([/withdrawal/, /debit/, /^dr$/]);
+  const iCr = findCol([/deposit/, /credit/, /^cr$/]);
+  const iAmt = findCol([/^amount$/, /transaction amount/, /^amt$/]);
+  const iType = findCol([/cr\/dr/, /dr\/cr/, /^type$/]);
+  const iBal = findCol([/closing balance/, /avl bal/, /available balance/, /running balance/, /balance/]);
+  const iRef = findCol([/chq.*ref/, /reference/, /utr/, /rrn/, /^ref/]);
+
+  const rows = [];
+  for (let i = hi + 1; i < lines.length; i++) {
+    const cols = parseStmtCsvLine_(lines[i]);
+    if (cols.length < 2) continue;
+    const d = parseStmtDate_(iDate >= 0 ? cols[iDate] : "");
+    if (!d) continue;
+    const desc = iDesc >= 0 ? (cols[iDesc] || "").trim() : "";
+    if (/^(opening|closing)\s+balance|statement\s+summary|^total$/i.test(desc)) continue;
+    let amt = 0, txnType = "debit";
+    if (iDr >= 0 || iCr >= 0) {
+      const drAmt = iDr >= 0 ? parseStmtNum_(cols[iDr]) : 0;
+      const crAmt = iCr >= 0 ? parseStmtNum_(cols[iCr]) : 0;
+      if (drAmt > 0) { amt = drAmt; txnType = "debit"; }
+      else if (crAmt > 0) { amt = crAmt; txnType = opts.kind === "card" ? "refund" : "credit"; }
+      else continue;
+    } else if (iAmt >= 0) {
+      const rawA = String(cols[iAmt] || "");
+      amt = parseStmtNum_(rawA);
+      if (!(amt > 0)) continue;
+      const tHint = (iType >= 0 ? String(cols[iType] || "") : "") + " " + rawA;
+      if (/\bcr\b|credit|refund|reversal/i.test(tHint)) txnType = opts.kind === "card" ? "refund" : "credit";
+      else txnType = "debit";
+    } else continue;
+
+    const bal = iBal >= 0 ? parseStmtNum_(cols[iBal]) : 0;
+    const ref = iRef >= 0 ? String(cols[iRef] || "").trim().toUpperCase() : "";
+    rows.push({
+      d, monthKey: d.slice(0, 7), bank: String(opts.bank || "").toUpperCase(),
+      last4: String(opts.last4 || "").trim(), member: String(opts.member || "").trim(),
+      txnType, amt: Math.round(amt * 100) / 100, bal: Math.round(bal * 100) / 100,
+      ref, merchant: desc.slice(0, 80), desc,
+      sms: ("CSV: " + desc + (ref ? " Ref:" + ref : "") + (bal > 0 ? " Bal:" + bal : "")).slice(0, 500),
+      subject: "CSV Import"
+    });
+  }
+  return { rows, error: rows.length ? "" : "No valid transaction rows found." };
+}
+function matchStmtDuplicates_(rows, kind) {
+  const used = new Set();
+  const existing = kind === "card" ? (S.cardAlerts || []) : (S.bankAlerts || []);
+  const fresh = [], dups = [];
+  rows.forEach(r => {
+    const nMs = new Date(r.d + "T12:00:00Z").getTime();
+    let hit = -1;
+    for (let j = 0; j < existing.length; j++) {
+      if (used.has(j)) continue;
+      const e = existing[j];
+      if (String(e.last4 || "").trim() !== r.last4) continue;
+      if (String(e.txnType || "").toLowerCase() !== r.txnType) continue;
+      if (Math.abs((+e.amt || 0) - r.amt) >= 0.01) continue;
+      if (kind === "bank") {
+        const refHit = r.ref && r.ref.length >= 8 && String(e.sms || "").toUpperCase().includes(r.ref);
+        const balHit = r.bal > 0 && (+e.bal || 0) > 0 && Math.abs((+e.bal || 0) - r.bal) < 0.01;
+        const eDt = String(e.d || (e.ts || "").slice(0, 10)).slice(0, 10);
+        const dayHit = eDt && Math.abs(nMs - new Date(eDt + "T12:00:00Z").getTime()) <= 86400000;
+        if (refHit || balHit || dayHit) { hit = j; break; }
+      } else {
+        const eDt = String(e.d || "").slice(0, 10);
+        if (eDt && Math.abs(nMs - new Date(eDt + "T12:00:00Z").getTime()) <= 86400000) { hit = j; break; }
+      }
+    }
+    if (hit >= 0) { used.add(hit); dups.push(r); }
+    else fresh.push(r);
+  });
+  return { fresh, dups };
+}
+function openStmtImport() {
+  dr = { kind: "bank", bank: "ICICI", last4: "", member: (S.mems && S.mems[0] ? S.mems[0].name : ""), text: "", fileName: "", parsed: null, error: "" };
+  sheet = "stmtcsv"; render();
+}
+function onStmtFilePick(inp) {
+  const f = inp && inp.files && inp.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    dr.fileName = f.name;
+    dr.text = String(rd.result || "");
+    previewStmtImport();
+  };
+  rd.readAsText(f);
+}
+function previewStmtImport() {
+  if (!dr.text) { dr.parsed = null; dr.error = ""; render(); return; }
+  const res = parseStmtCsv_(dr.text, dr);
+  if (res.error) { dr.parsed = null; dr.error = res.error; render(); return; }
+  const m = matchStmtDuplicates_(res.rows, dr.kind);
+  dr.parsed = { total: res.rows.length, fresh: m.fresh, dups: m.dups };
+  dr.error = "";
+  render();
+}
+function vStmtImport() {
+  const memOpts = (S.mems || []).map(m => `<option value="${esc(m.name)}" ${dr.member === m.name ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const p = dr.parsed;
+  const previewHtml = p ? `
+    <div class="grid3" style="margin-top:10px">
+      <div class="kpi"><span class="kpi-label">Parsed</span><div class="kpi-val num">${p.total}</div><div class="kpi-sub">CSV rows</div></div>
+      <div class="kpi"><span class="kpi-label">Skipped</span><div class="kpi-val num">${p.dups.length}</div><div class="kpi-sub">Already logged</div></div>
+      <div class="kpi"><span class="kpi-label">Missing</span><div class="kpi-val num" style="color:var(--ok)">${p.fresh.length}</div><div class="kpi-sub">Will add</div></div>
+    </div>
+    ${p.fresh.length ? `<div class="muted-box" style="margin-top:8px;max-height:170px;overflow-y:auto;padding:6px 8px;font-size:11px">
+      ${p.fresh.slice(0, 25).map(r => `<div class="row" style="padding:4px 0;border-bottom:1px solid var(--line)"><span>${fdShort(r.d)} · ${esc((r.desc || r.merchant || "Txn").slice(0, 28))}</span><b class="num" style="color:${(r.txnType==="credit"||r.txnType==="refund")?"var(--ok)":"var(--bad)"}">${(r.txnType==="credit"||r.txnType==="refund")?"+":"−"}${fm(r.amt)}</b></div>`).join("")}
+      ${p.fresh.length > 25 ? `<div class="sub" style="padding-top:4px">+ ${p.fresh.length - 25} more missing row(s)</div>` : ""}
+    </div>` : `<div class="muted-box" style="margin-top:8px;font-size:11.5px;color:var(--ok)">All transactions are already logged—nothing missing to import!</div>`}
+    <button class="btn" style="margin-top:12px" ${p.fresh.length ? "" : "disabled"} onclick="commitStmtImport()">Import ${p.fresh.length} Missing Row${p.fresh.length === 1 ? "" : "s"}</button>
+  ` : "";
+  return sheetWrap("Import Statement CSV", `
+    <div class="seg-lg" style="margin-bottom:8px">
+      <button class="${dr.kind === "bank" ? "on" : ""}" onclick="dr.kind='bank';previewStmtImport()">Bank Account</button>
+      <button class="${dr.kind === "card" ? "on" : ""}" onclick="dr.kind='card';previewStmtImport()">Credit Card</button>
+    </div>
+    <div class="grid2" style="gap:8px">
+      <div class="field"><label>Bank</label><input value="${esc(dr.bank || "")}" placeholder="ICICI / HDFC / BOM" oninput="dr.bank=this.value.toUpperCase()" onchange="previewStmtImport()"></div>
+      <div class="field"><label>Last 4 Digits</label><input value="${esc(dr.last4 || "")}" placeholder="488 / 2233 / 4954" oninput="dr.last4=this.value.trim()" onchange="previewStmtImport()"></div>
+    </div>
+    ${dr.kind === "bank" ? `<div class="field"><label>Member</label><select onchange="dr.member=this.value;previewStmtImport()">${memOpts}</select></div>` : ""}
+    <div class="field"><label>CSV Statement File ${dr.fileName ? "· " + esc(dr.fileName) : ""}</label><input type="file" accept=".csv,text/csv" onchange="onStmtFilePick(this)"></div>
+    ${dr.error ? `<div class="muted-box" style="margin-top:8px;color:var(--bad);font-size:11.5px">${esc(dr.error)}</div>` : ""}
+    ${previewHtml}
+    <div class="sub" style="margin-top:8px;font-size:10.5px">Parsed locally in your browser. Automatically skips rows already in ${dr.kind === "card" ? "CardAlerts" : "BankAlerts"} (matches last 4, type, amount, ref/balance or ±1 day).</div>`);
+}
+function commitStmtImport() {
+  const fresh = dr.parsed && dr.parsed.fresh ? dr.parsed.fresh : [];
+  if (!fresh.length) return;
+  if (!GS) { toast("Connect Google Sheet first"); return; }
+  toast(`Importing ${fresh.length} missing row${fresh.length === 1 ? "" : "s"}…`);
+  srv("importStatementRows", { kind: dr.kind, rows: fresh }).then(res => {
+    if (!res || !res.ok) { toast((res && res.error) || "Import failed"); return; }
+    sheet = null;
+    toast(`Imported ${res.added || 0} missing · skipped ${res.skipped || 0} duplicate`);
+    pull();
+  }).catch(err => toast("Import error: " + (err && err.message || err)));
+}
