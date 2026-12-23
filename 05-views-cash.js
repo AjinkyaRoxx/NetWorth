@@ -4,6 +4,33 @@ function shiftMonth(delta) {
   cfMonth = ym(new Date(y, m - 1 + delta, 1));
   render();
 }
+function detectBankAlertGaps(alerts) {
+  const gaps = new Map();
+  const byAcct = {};
+  (alerts || []).forEach(x => {
+    const b = String(x.bank || "").trim().toUpperCase();
+    const l = String(x.last4 || "").trim();
+    if (!b || !l || !(+x.bal > 0) || (x.txnType !== "debit" && x.txnType !== "credit")) return;
+    const k = b + "|" + l;
+    (byAcct[k] = byAcct[k] || []).push(x);
+  });
+  Object.values(byAcct).forEach(list => {
+    const asc = list.slice().sort((a, b) => String(a.ts || a.d) < String(b.ts || b.d) ? -1 : 1);
+    for (let i = 1; i < asc.length; i++) {
+      const curr = asc[i];
+      const delta = curr.txnType === "credit" ? (+curr.amt || 0) : -(+curr.amt || 0);
+      const neededPrev = (+curr.bal || 0) - delta;
+      // Check adjacent previous row first, then any other alert in the same account (handles out-of-order SMS bursts)
+      const hasMatch = asc.some((cand, j) => j !== i && Math.abs((+cand.bal || 0) - neededPrev) <= 1.0);
+      if (hasMatch) continue;
+      const prev = asc[i - 1];
+      const expected = (+prev.bal || 0) + delta;
+      const diff = Math.round(((+curr.bal || 0) - expected) * 100) / 100;
+      if (Math.abs(diff) > 1.0) gaps.set(curr, diff);
+    }
+  });
+  return gaps;
+}
 function vCF() {
   const mc = monthCF(cfMonth);
   const pl = monthCashPlan(cfMonth), sp = pl.sip;
@@ -305,19 +332,30 @@ function vCF() {
       }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No card transactions found for this filter.</div></div>`}
     </div>
 
-    <div class="sec-h"><h2>Bank UPI / SMS Alerts (${shownBankAlerts.length})</h2></div>
+    ${(() => {
+      const gapMap = detectBankAlertGaps(viewBankAll);
+      const shownGaps = shownBankAlerts.filter(x => gapMap.has(x)).length;
+      const banner = shownGaps > 0
+        ? `<div class="muted-box" style="margin:0 0 6px;padding:7px 10px;background:#fff8eb;border:1px solid rgba(217,119,6,.35);font-size:11px;color:#92400e"><b>⚠ ${shownGaps} balance gap${shownGaps === 1 ? "" : "s"} detected</b> — likely a skipped SMS when multiple alerts arrived together.</div>`
+        : "";
+      return `<div class="sec-h"><h2>Bank UPI / SMS Alerts (${shownBankAlerts.length})</h2></div>${banner}
     <div class="card">
       ${shownBankAlerts.length ? shownBankAlerts.map(x => {
         const isCr = x.txnType === "credit";
         const isDb = x.txnType === "debit";
+        const gap = gapMap.get(x);
+        const gapBadge = gap !== undefined
+          ? ` <span class="badge" style="background:#fef3c7;color:#92400e;font-size:9.5px;padding:1px 5px;vertical-align:1px">⚠ Gap ${gap > 0 ? "+" : "−"}${fm(Math.abs(gap))}</span>`
+          : "";
         const sub = `${x.d ? fdShort(x.d) : ""}${x.ts && x.ts.length >= 16 ? " " + x.ts.slice(11, 16) : ""}${x.member ? " · " + esc(x.member) : ""}${x.bal > 0 ? " · Bal " + fm(x.bal) : ""}`;
-        return `<div class="li" style="cursor:default">
+        return `<div class="li" style="cursor:default;${gap !== undefined ? "border-left:3px solid #d97706;padding-left:9px" : ""}">
           <div class="li-ic" style="background:${isCr ? "#dcf4ee" : "#eef2ff"};color:${isCr ? "var(--ok)" : "var(--ink)"}">${ic("bank", 13)}</div>
-          <div class="li-m"><b>${esc(x.bank || "BANK")}${x.last4 ? " •• " + esc(x.last4) : ""}</b><div class="sub">${sub}</div></div>
+          <div class="li-m"><b>${esc(x.bank || "BANK")}${x.last4 ? " •• " + esc(x.last4) : ""}</b>${gapBadge}<div class="sub">${sub}</div></div>
           <div class="li-r"><b class="num" style="color:${isCr ? "var(--ok)" : isDb ? "var(--bad)" : "var(--ink)"}">${isCr ? "+" : isDb ? "−" : ""}${fm(x.amt)}</b></div>
         </div>`;
       }).join("") : `<div class="empty" style="padding:14px 8px"><div class="sub">No bank SMS alerts logged for ${monthLbl(cfMonth)} yet.</div></div>`}
     </div>`;
+    })()}`;
   }
 
   if (cfTab === "entries") {
