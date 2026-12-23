@@ -309,10 +309,11 @@ function vCF() {
 
     return `${mbar()}${cardMode === "calendar" ? monthHdr : ""}${switcher}${modeBar}${hiddenUnassigned}${kpiHtml}
 
-    <div class="btn-row" style="margin:8px 0">
-      <button class="btn alt sm" style="flex:1" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail</button>
-      <button class="btn alt sm" style="flex:1" onclick="openStmtImport()">${ic("plus", 12)} Import CSV</button>
-      <button class="btn alt sm" style="flex:1" onclick="pull();toast('Refreshed from Sheet')">${ic("refresh", 12)} Refresh</button>
+    <div class="grid2" style="gap:6px;margin:8px 0">
+      <button class="btn alt sm" onclick="syncCardAlertsUI()">${ic("refresh", 12)} Sync Gmail</button>
+      <button class="btn alt sm" onclick="syncDriveVaultUI()">${ic("refresh", 12)} Sync Drive</button>
+      <button class="btn alt sm" onclick="openStmtImport()">${ic("plus", 12)} Import CSV</button>
+      <button class="btn alt sm" onclick="pull();toast('Refreshed from Sheet')">${ic("refresh", 12)} Refresh</button>
     </div>
 
     <div class="sec-h"><h2>${cardMode === "calendar" ? "Card-Wise Spend · " + monthLbl(cfMonth) : "Cards & Billing Cycles"}</h2>${activeCards ? `<button class="link-btn" style="padding:0;font-size:11px" onclick="cardFilter='';render()">Show all</button>` : `<span class="kpi-sub">${visibleCards.length} card${visibleCards.length === 1 ? "" : "s"}</span>`}</div>
@@ -615,7 +616,7 @@ function matchStmtDuplicates_(rows, kind) {
         if (refHit || balHit || dayHit) { hit = j; break; }
       } else {
         const eDt = String(e.d || "").slice(0, 10);
-        if (eDt && Math.abs(nMs - new Date(eDt + "T12:00:00Z").getTime()) <= 86400000) { hit = j; break; }
+        if (eDt && Math.abs(nMs - new Date(eDt + "T12:00:00Z").getTime()) <= 3 * 86400000) { hit = j; break; }
       }
     }
     if (hit >= 0) { used.add(hit); dups.push(r); }
@@ -687,4 +688,19 @@ function commitStmtImport() {
     toast(`Imported ${res.added || 0} missing · skipped ${res.skipped || 0} duplicate`);
     pull();
   }).catch(err => toast("Import error: " + (err && err.message || err)));
+}
+
+function syncDriveVaultUI() {
+  if (!GS) { toast("Connect Google Sheet first"); return; }
+  toast("Scanning NetWorth_Vault on Google Drive…");
+  srv("syncDriveVault").then(res => {
+    if (!res || !res.ok) { toast((res && res.error) || "Drive sync failed"); return; }
+    if (!res.filesProcessed && !res.errors) {
+      toast("Drive vault is up to date · no new files");
+    } else {
+      const errTxt = res.errors ? ` · ${res.errors} moved to _NeedsReview` : "";
+      toast(`Drive sync: ${res.filesProcessed} file${res.filesProcessed === 1 ? "" : "s"} · +${res.added} new · ${res.skipped} skipped${errTxt}`);
+    }
+    pull();
+  }).catch(err => toast("Drive sync error: " + (err && err.message || err)));
 }
