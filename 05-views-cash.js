@@ -690,13 +690,23 @@ function commitStmtImport() {
   }).catch(err => toast("Import error: " + (err && err.message || err)));
 }
 
-function syncDriveVaultUI() {
+let _casResyncTimer = null;
+function syncDriveVaultUI(isFollowUp) {
   if (!GS) { toast("Connect Google Sheet first"); return; }
-  toast("Scanning NetWorth_Vault on Google Drive…");
+  if (!isFollowUp) toast("Scanning NetWorth_Vault on Google Drive…");
   srv("syncDriveVault").then(res => {
     if (!res || !res.ok) { toast((res && res.error) || "Drive sync failed"); return; }
-    if (!res.filesProcessed && !res.errors) {
-      toast("Drive vault is up to date · no new files");
+    if (res.pendingPdfs > 0 && res.casTriggered && !isFollowUp) {
+      toast(`Converting ${res.pendingPdfs} PDF${res.pendingPdfs === 1 ? "" : "s"} via GitHub (~45s) — will auto-sync…`);
+      if (_casResyncTimer) clearTimeout(_casResyncTimer);
+      _casResyncTimer = setTimeout(() => { _casResyncTimer = null; syncDriveVaultUI(true); }, 50000);
+      pull();
+      return;
+    }
+    if (res.pendingPdfs > 0 && !res.casTriggered && !isFollowUp) {
+      toast(`${res.pendingPdfs} PDF waiting — ${res.casNote || "runs at 7:30 AM IST"}`);
+    } else if (!res.filesProcessed && !res.errors) {
+      toast(isFollowUp ? "PDF conversion still running — tap Sync Drive in 30s" : "Drive vault is up to date · no new files");
     } else {
       const errTxt = res.errors ? ` · ${res.errors} moved to _NeedsReview` : "";
       toast(`Drive sync: ${res.filesProcessed} file${res.filesProcessed === 1 ? "" : "s"} · +${res.added} new · ${res.skipped} skipped${errTxt}`);
